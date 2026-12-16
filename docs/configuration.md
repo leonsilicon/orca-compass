@@ -313,6 +313,7 @@ Metadata and model listings are read when the placement table is built (see
 | `agy models` | Antigravity models (`id<TAB>label`) | At table build, 30 s, saved copy on failure |
 | `opencode models` | OpenCode models (`provider/model`) | At table build, 30 s, saved copy on failure |
 | OrcaCompass's built-in Muse list | Muse models (neither Muse nor Orca lists them) | At table build, when `muse` is on PATH |
+| `~/.zcode/v2/provider_config.json` | The model and reasoning level ZCode runs (nothing else is read) | At table build, when `zcode` is found |
 | Orca's profile state (`profile-state.db` or `orca-data.json`), read-only | Which agents you enabled in Orca (`settings.disabledTuiAgents`) | Experimental; anything unexpected is `unknown` |
 | `orca orchestration worker-list` | Reconciling bound reservations and recovering an unreadable ledger | Run when a bound reservation is pending, running or timeout-inferred, or when `reservations.json` is corrupt |
 | `orca orchestration worker-show` / `worker-read` | `verify` only | Read-only |

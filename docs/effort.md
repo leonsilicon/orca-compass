@@ -175,7 +175,7 @@ A route with no settable effort is listed as `provider-controlled`. Use
 | --- | --- | --- |
 | `flag` | `--model <id> --effort <e>` | Claude Code, Codex, Grok Build, Antigravity ids without an effort suffix, Muse |
 | `model-id` | `--model <variant id>`, no `--effort`; `route.effort` is `null` | Cursor (`claude-opus-5-5-high`; the plain id stands for `medium`), Antigravity Gemini (`gemini-3.8-flash-high`) |
-| `provider-default` | `--model <id>` only; the agent uses its own default | OpenCode (Orca passes no effort), Cursor Auto, any model with no settable effort |
+| `provider-default` | `--model <id>` only (ZCode: neither flag); the agent uses its own default | OpenCode (Orca passes no effort), ZCode, Cursor Auto, any model with no settable effort |
 
 When `applied` is `provider-default`, the reason reads, for example, `effort:
 not set, codex uses its own default (medium); high wanted from high effort

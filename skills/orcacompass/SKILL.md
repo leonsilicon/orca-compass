@@ -224,8 +224,9 @@ Ask the user before relaxing or removing their explicit effort requirement.
    for an effort the user asked for. Capability needs and effort are never
    lowered automatically; a cheaper cost tier that covers the needs is always
    allowed. `--dry-run` decides without reserving quota. Agent ids are `claude`, `codex`, `cursor`,
-   `grok`, `antigravity`, `opencode`, and `muse` (routed from a built-in model list, since
-   neither Muse nor Orca lists Muse models). An unknown id adds a warning with a likely match
+   `grok`, `antigravity`, `opencode`, `muse` (routed from a built-in model list, since
+   neither Muse nor Orca lists Muse models) and `zcode` (runs the model from its own
+   config, so its `launchArgs` are only `--agent zcode` and `route.effort` is null). An unknown id adds a warning with a likely match
    (`did you mean cursor?`); fix the id and route again.
    OpenCode is a last resort by default (API keys cost per token; local models
    take this machine): it is routed only when no other agent can take the job.

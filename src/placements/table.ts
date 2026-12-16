@@ -11,7 +11,8 @@ export const PLACEMENTS_FILE = 'placements.json';
 // Bump when a build would group or profile the same models differently, so a cached table is rebuilt.
 // 5: Antigravity `-xhigh` ids became an effort of their model; a schema 4 table lists them as unknown models.
 // 6: cost tiers have names of their own (economy, standard, premium, xpremium); a schema 5 table holds tier names.
-export const PLACEMENTS_SCHEMA = 6;
+// 7: ZCode is an agent; a schema 6 table has no entry for it.
+export const PLACEMENTS_SCHEMA = 7;
 
 export const builtWith = (config: Config): BuiltWith =>
   structuredClone({ tierOverrides: config.tierOverrides, costBands: config.costBands });
@@ -25,7 +26,7 @@ function validSource(v: unknown): boolean {
 
 /** A launch the router can act on: a flag with a model id, or a variant map (ids may be empty, as for Cursor Auto). */
 function validLaunch(v: unknown): boolean {
-  return isObj(v) && ((v.kind === 'flag' && typeof v.model === 'string') || (v.kind === 'variant' && isObj(v.ids)));
+  return isObj(v) && (((v.kind === 'flag' || v.kind === 'own') && typeof v.model === 'string') || (v.kind === 'variant' && isObj(v.ids)));
 }
 
 const nullableScore = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100);

@@ -11,6 +11,7 @@ import { discoverCursor, normalizeCursorId } from '../../../src/placements/agent
 import { readTextFile, type AgentDeps } from '../../../src/placements/agents/deps.js';
 import { discoverGrok, parseGrokCache, parseGrokModels } from '../../../src/placements/agents/grok.js';
 import { discoverMuse } from '../../../src/placements/agents/muse.js';
+import { discoverZcode } from '../../../src/placements/agents/zcode.js';
 import { discoverOpencode, parseOpencodeModels, toOpencodeModels } from '../../../src/placements/agents/opencode.js';
 import { orcaCatalogPath, readOrcaCatalogRows } from '../../../src/placements/agents/orca-catalog.js';
 import type { Runner } from '../../../src/system/run.js';
@@ -665,6 +666,33 @@ describe('discoverAntigravity', () => {
     const agy = await discoverAntigravity(deps({ find: () => undefined, run: fakeRun(agyFixture, calls) }));
     expect(agy).toMatchObject({ agent: 'antigravity', installed: false, models: [], note: 'agy not found' });
     expect(calls).toEqual([]);
+  });
+});
+
+describe('discoverZcode', () => {
+  const config = (selection: unknown) => (p: string) => (p.endsWith('provider_config.json') ? JSON.stringify({ config: { defaultModelSelection: selection } }) : undefined);
+
+  it("offers the one model ZCode's own config selects, launched without --model or --effort", async () => {
+    const calls: { cmd: string; args: string[] }[] = [];
+    const zcode = await discoverZcode(deps({ run: fakeRun('', calls), readFile: config({ modelId: 'GLM-5.3', options: { reasoningLevel: 'high' } }) }));
+    expect(zcode.models).toHaveLength(1);
+    expect(zcode.models[0]).toMatchObject({
+      agent: 'zcode', efforts: [], defaultEffort: 'high', launch: { kind: 'own' }, poolNames: ['session', 'weekly'],
+    });
+    expect(zcode.models[0].modelId).toBe('glm-5-3');
+    expect(calls).toEqual([]);
+  });
+
+  it('assumes GLM 5.4 when the config is missing or unreadable', async () => {
+    for (const readFile of [() => undefined, () => '{']) {
+      const zcode = await discoverZcode(deps({ readFile }));
+      expect(zcode.models.map((m) => m.modelId)).toEqual(['glm-5-4']);
+      expect(zcode.note).toMatch(/assuming GLM 5\.4/);
+    }
+  });
+
+  it('is not installed without the zcode CLI', async () => {
+    expect(await discoverZcode(deps({ find: () => undefined }))).toMatchObject({ installed: false, models: [] });
   });
 });
 

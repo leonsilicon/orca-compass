@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **ZCode is an agent.** `zcode` is routed on the one model its own config
+  selects (GLM 5.4 when the config names none) and launched with `--agent zcode`
+  alone, since ZCode takes no `--model` or `--effort`. Its usage comes from
+  Orca's `zcode` rate-limits entry (the Z.AI coding plan's 5-hour and weekly
+  windows), so a used-up weekly limit keeps it out of routes until the reset.
+  Placement tables are rebuilt once (schema 7).
+
 ## 0.3.1
 
 - **Reliable release notices inside agent shells.** In `notify` mode, `route`,

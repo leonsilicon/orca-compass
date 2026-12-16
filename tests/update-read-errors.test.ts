@@ -234,7 +234,7 @@ describe('A2: a rename Windows refuses for a moment', () => {
   it.each(['EBUSY', 'EPERM'])('does not lose a rebuilt placement table (%s)', (code) => {
     const cache = join(dir, 'cache');
     const target = join(cache, PLACEMENTS_FILE);
-    const table = (version: string) => ({ schemaVersion: 6, version, agents: [] }) as unknown as PlacementTable;
+    const table = (version: string) => ({ schemaVersion: 7, version, agents: [] }) as unknown as PlacementTable;
     expect(writeTable(table('0.2.8'), cache)).toBeUndefined();
     let left = 3;
     fault.rename = (_from, to) => {

@@ -111,7 +111,7 @@ run `orcacompass setup` yourself if you still want it.
 ## Conventions
 
 Agent IDs throughout the CLI are `claude`, `codex`, `cursor`, `grok`, `antigravity`,
-`opencode`, `muse`, in any letter case. Tier and demand names are
+`opencode`, `muse`, `zcode`, in any letter case. Tier and demand names are
 case-insensitive too. The axes and levels of `--need` and the values of
 `--axis` are case-sensitive: write `coding=high`, not `coding=HIGH`.
 
@@ -586,6 +586,7 @@ grok         yes        no               unavailable  yes     not used: not enab
 antigravity  yes        yes              ok           yes     used
 opencode     yes        yes              unknown      yes     used as last resort
 muse         no         yes              unknown      yes     not used: not installed
+zcode        no         yes              unknown      yes     not used: not installed
 ```
 
 The verdict's reason is the strongest one that applies: `excluded by config`,

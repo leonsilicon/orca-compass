@@ -12,6 +12,7 @@ import { discoverCursor, locateCursor } from './agents/cursor.js';
 import { listDirectory, readTextFile, type AgentDeps, type Locator } from './agents/deps.js';
 import { discoverGrok, locateGrok } from './agents/grok.js';
 import { discoverMuse, locateMuse } from './agents/muse.js';
+import { discoverZcode, locateZcode } from './agents/zcode.js';
 import { discoverOpencode, locateOpencode } from './agents/opencode.js';
 import { readOrcaCatalogRows } from './agents/orca-catalog.js';
 import { builtWith, PLACEMENTS_SCHEMA, writeTable } from './table.js';
@@ -28,6 +29,7 @@ export const AGENTS: Record<AgentId, { locate: (deps: Locator) => string | undef
   antigravity: { locate: locateAntigravity, discover: discoverAntigravity },
   opencode: { locate: locateOpencode, discover: discoverOpencode },
   muse: { locate: locateMuse, discover: discoverMuse },
+  zcode: { locate: locateZcode, discover: discoverZcode },
 };
 
 /** The agents whose executable is found right now, looked up exactly as discovery does. */

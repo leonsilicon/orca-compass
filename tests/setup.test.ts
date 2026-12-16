@@ -22,7 +22,7 @@ const runner: Runner = async (_cmd, args) => {
 
 const deps: MainDeps = {
   run: runner,
-  find: (name) => (['grok', 'agy', 'muse'].includes(name) ? undefined : `/fake/bin/${name}`),
+  find: (name) => (['grok', 'agy', 'muse', 'zcode'].includes(name) ? undefined : `/fake/bin/${name}`),
   readFile: (p) => {
     if (p.endsWith('models_cache.json')) return codexCache;
     if (p.endsWith('agent-model-catalog.json')) return undefined;
@@ -100,7 +100,7 @@ describe('setup --json', () => {
     expect(j.orcaAgents).toEqual({ known: true, disabled: ['cursor'], source: '/fake/orca/profile-state.db' });
     expect(j.config).toEqual({ allowAgents: null, ...CONFIGURED });
 
-    expect(j.agents.map((a: { agent: string }) => a.agent)).toEqual(['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse']);
+    expect(j.agents.map((a: { agent: string }) => a.agent)).toEqual(['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse', 'zcode']);
     for (const a of j.agents) {
       expect(a).toEqual({
         agent: expect.any(String),
@@ -308,9 +308,9 @@ describe('setup wizard', () => {
 
   it('asks again after a bad answer, notes an agent Orca has switched off, refuses an agent as a ban, and clears', async () => {
     writeFileSync(configPath(), JSON.stringify(CONFIGURED));
-    const { code, screen } = await wizard(['8', 'gemini', 'claude cursor', 'maybe', 'y', '0', '0', '', 'codex', '99', 'none', 'y']);
+    const { code, screen } = await wizard(['9', 'gemini', 'claude cursor', 'maybe', 'y', '0', '0', '', 'codex', '99', 'none', 'y']);
     expect(code).toBe(0);
-    expect(screen).toMatch(/"8" is not one of the agents above\./);
+    expect(screen).toMatch(/"9" is not one of the agents above\./);
     expect(screen).toMatch(/"gemini" is not one of the agents above\./);
     expect(screen).toMatch(/note: cursor is switched off in Orca; switch it on in Orca's settings \(Agents\) to use it\./);
     expect(screen).toMatch(/Please answer y or n\./);
@@ -321,7 +321,7 @@ describe('setup wizard', () => {
   });
 
   it('lets Enter through when no agent can be used', async () => {
-    const allOff: MainDeps = { readOrcaAgents: async () => ({ known: true, disabled: ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse'], source: '/fake/db' }) };
+    const allOff: MainDeps = { readOrcaAgents: async () => ({ known: true, disabled: ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse', 'zcode'], source: '/fake/db' }) };
     const { code, screen } = await wizard(['', '', '', ''], allOff);
     expect(code).toBe(0);
     expect(screen).toMatch(/separated by commas \[none\]: /);

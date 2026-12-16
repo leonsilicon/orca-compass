@@ -38,7 +38,7 @@ Each step has its own section below: [Install](#install),
   (`orca account list --json`). Without Orca, routing still works with usage
   unknown and low confidence.
 - The agent CLIs you want to route to, installed and signed in: `claude`,
-  `codex`, `cursor-agent`, `grok`, `agy` (Antigravity), `opencode`, and `muse`. An agent
+  `codex`, `cursor-agent`, `grok`, `agy` (Antigravity), `opencode`, `muse`, and `zcode`. An agent
   that is not installed is simply skipped.
 
 ## 1. Install {#install}

@@ -7,7 +7,7 @@ import type { Runner, RunResult } from '../../src/system/run.js';
 const fixtureText = readFileSync(new URL('../fixtures/orca-account-list.json', import.meta.url), 'utf8');
 const fake = (stdout: string, code: number | null = 0): Runner => async () => ({ code, stdout, stderr: '' });
 const fixture = () => JSON.parse(fixtureText);
-const AGENTS = ['antigravity', 'claude', 'codex', 'cursor', 'grok', 'muse'];
+const AGENTS = ['antigravity', 'claude', 'codex', 'cursor', 'grok', 'muse', 'zcode'];
 /** The quota identity: a hash of account, runtime and plan, so the ledger holds no account id. */
 const SCOPE = expect.stringMatching(/^[0-9a-f]{12}$/);
 /** The account: a hash of agent, account id, runtime and distro, without the plan. */
@@ -32,6 +32,23 @@ describe('readOrcaUsage', () => {
         session: { name: 'session', kind: 'session', usedPercent: 10, windowMinutes: 300, resetsAt: 1793239200000 },
         weekly: { name: 'weekly', kind: 'long', usedPercent: 50, windowMinutes: 10080, resetsAt: 1793473920000 },
         fableWeekly: { name: 'fableWeekly', kind: 'long', usedPercent: 75, windowMinutes: 10080, resetsAt: 1793473920000 },
+      },
+    });
+  });
+
+  it('maps ZCode 5-hour and weekly windows from the Z.AI coding plan', async () => {
+    const data = JSON.parse(fixtureText);
+    data.result.rateLimits.zcode = {
+      provider: 'zcode', status: 'ok', planType: 'pro', updatedAt: 1793232000000, monthly: null,
+      session: { usedPercent: 0, windowMinutes: 300, resetsAt: null },
+      weekly: { usedPercent: 100, windowMinutes: 10080, resetsAt: 1793473920000 },
+    };
+    const usage = await readOrcaUsage(fake(JSON.stringify(data)));
+    expect(usage.zcode).toMatchObject({
+      agent: 'zcode', status: 'ok', plan: 'pro',
+      pools: {
+        session: { kind: 'session', usedPercent: 0, windowMinutes: 300, resetsAt: null },
+        weekly: { kind: 'long', usedPercent: 100, windowMinutes: 10080, resetsAt: 1793473920000 },
       },
     });
   });

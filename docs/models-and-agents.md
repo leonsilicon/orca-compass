@@ -25,6 +25,7 @@ settings allow it. The options therefore differ per user.
 | Antigravity (Google) | `antigravity` | `agy` (also `%LOCALAPPDATA%\agy\bin`, `~/.local/bin`) | `agy models` | `low` to `xhigh` per model (Gemini effort ids; Orca's catalog for the rest) | 5-hour and weekly per quota group (Gemini; Claude and GPT) | Supported (Orca 1.4.288 or newer) |
 | OpenCode | `opencode` | `opencode` (also `~/.opencode/bin`) | `opencode models` | none (Orca passes no effort to OpenCode) | none: pay per use or local | Supported; last resort by default |
 | Muse (Meta) | `muse` | `muse` | built-in list: `muse-wonder-1.0`, `muse-spark-1.1`, `muse-ember-1.0`, `muse-spark-1.3` (neither Muse nor Orca lists Muse models) | `minimal` to `max`, default `high` (Orca's Muse menu) | session and weekly when Orca reports `muse` usage (otherwise unknown) | Supported; model ids not yet checked against a Muse account |
+| ZCode (Z.AI) | `zcode` | `zcode` (also `~/.bun/bin`) | the one model ZCode's own config selects (`~/.zcode/v2/provider_config.json`), else GLM 5.4 | none: ZCode takes no `--model` or `--effort` | 5-hour and weekly limits of the Z.AI coding plan, when Orca reports `zcode` usage | Supported |
 
 **OpenCode** lists every model it can reach: providers with an API key
 (OpenRouter and others, pay per token), OpenCode's own models, and local

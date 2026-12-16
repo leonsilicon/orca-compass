@@ -26,7 +26,7 @@ export const orcaDownRunner = fakeRunner(() => ({ code: null, stdout: '', stderr
 
 export const fakeDeps: MainDeps = {
   run: runner,
-  find: (name) => (['grok', 'agy'].includes(name) ? undefined : `/fake/bin/${name}`),
+  find: (name) => (['grok', 'agy', 'zcode'].includes(name) ? undefined : `/fake/bin/${name}`),
   readFile: (p) => {
     if (p.endsWith('models_cache.json')) return codexCache;
     if (p.endsWith('agent-model-catalog.json')) return undefined;

@@ -2000,3 +2000,48 @@ describe('final audit: the hard cutoff, preferred variants and last resorts', ()
     expect(lines.filter((line) => line.startsWith('USE: '))).toHaveLength(d.options!.use.length);
   });
 });
+
+describe('zcode', () => {
+  const id = 'claude-sonnet-5-5';
+  const withZcode = (weekly: number): Environment => {
+    const base = machineEnv();
+    const ranked = base.discoveries.flatMap((d) => d.models).find((m) => m.modelId === id)!;
+    return {
+      ...base,
+      discoveries: [{
+        agent: 'zcode', installed: true,
+        models: [{ ...ranked, agent: 'zcode', efforts: [], defaultEffort: 'high', launch: { kind: 'own', model: id }, poolNames: ['session', 'weekly'] }],
+      }],
+      usage: {
+        zcode: {
+          agent: 'zcode', status: 'ok', updatedAt: base.now,
+          pools: {
+            session: { name: 'session', kind: 'session', usedPercent: 0, windowMinutes: 300, resetsAt: null },
+            weekly: { name: 'weekly', kind: 'long', usedPercent: weekly, windowMinutes: 10080, resetsAt: base.now + 6 * 86_400_000 },
+          },
+        },
+      },
+      reservations: [],
+    };
+  };
+
+  it('launches with --agent only: ZCode takes neither --model nor --effort', () => {
+    const d = route({ tier: 'daily', use: { agent: 'zcode', model: id } }, withZcode(10), DEFAULT_CONFIG);
+    expect(d.status).toBe('ok');
+    expect(d.route).toEqual({ agent: 'zcode', model: id, effort: null });
+    expect(d.launchArgs).toEqual(['--agent', 'zcode']);
+    expect(formatLaunch(d)).toBe('orca orchestration worker-start --spec "<task>" --agent zcode');
+  });
+
+  it('cannot honor an explicit effort', () => {
+    const d = route({ tier: 'daily', effort: 'max' }, withZcode(10), DEFAULT_CONFIG);
+    expect(d.status).not.toBe('ok');
+  });
+
+  it('is not launched while the weekly window is used up, even with --use', () => {
+    const d = route({ tier: 'daily', use: { agent: 'zcode', model: id } }, withZcode(100), DEFAULT_CONFIG);
+    expect(d.status).toBe('decide');
+    expect(d.launchArgs).toBeUndefined();
+    expect(d.reasons.join('\n')).toMatch(/quota exhausted/);
+  });
+});

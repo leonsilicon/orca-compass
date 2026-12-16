@@ -560,17 +560,17 @@ describe('placement table in the CLI', () => {
     stdout = [];
     expect(await main(['tiers', '--json'], io, { ...deps, now: NOW + HOUR })).toBe(0);
     const t = JSON.parse(out());
-    expect(t).toMatchObject({ schemaVersion: 6, version: VERSION, builtAt: NOW, age: HOUR });
+    expect(t).toMatchObject({ schemaVersion: 7, version: VERSION, builtAt: NOW, age: HOUR });
     expect(t.agents.map((a: { agent: string }) => a.agent)).toContain('codex');
   });
 
   it('refresh rebuilds the table', async () => {
     expect(await main(['refresh'], io, deps)).toBe(0);
-    expect(out()).toMatch(/\nplacements: \d+ models across 7 agents \(built now\)$/);
+    expect(out()).toMatch(/\nplacements: \d+ models across 8 agents \(built now\)$/);
     stdout = [];
     expect(await main(['refresh', '--json'], io, deps)).toBe(0);
     const j = JSON.parse(out());
-    expect(j.placements).toMatchObject({ builtAt: NOW, agents: 7 });
+    expect(j.placements).toMatchObject({ builtAt: NOW, agents: 8 });
     expect(j.placements.models).toBeGreaterThan(0);
   });
 
@@ -618,7 +618,7 @@ describe('agents', () => {
     const a = JSON.parse(out());
     expect(a.orcaAgents).toEqual({ known: true, disabled: ['cursor'], source: '/fake/db' });
     expect(a.configPath).toBe(configPath());
-    expect(a.agents.map((x: { agent: string }) => x.agent)).toEqual(['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse']);
+    expect(a.agents.map((x: { agent: string }) => x.agent)).toEqual(['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse', 'zcode']);
     const row = (agent: string) => a.agents.find((x: { agent: string }) => x.agent === agent);
     expect(row('claude')).toEqual({ agent: 'claude', installed: true, enabledInOrca: 'yes', orcaUsage: 'ok', chosen: true, used: true, verdict: 'used' });
     expect(row('codex')).toMatchObject({ chosen: false, used: false, verdict: 'not used: excluded by config' });
@@ -641,12 +641,12 @@ describe('agents', () => {
     expect(await main(['agents', 'disable', 'grok', 'Cursor'], io, deps)).toBe(0);
     expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ cursorAuto: false, denyAgents: ['grok', 'cursor'] });
     expect(out()).toMatch(/^wrote .*config\.json$/m);
-    expect(out()).toMatch(/^chosen: claude, codex, antigravity, opencode, muse$/m);
+    expect(out()).toMatch(/^chosen: claude, codex, antigravity, opencode, muse, zcode$/m);
     expect(out()).toMatch(/^not chosen: cursor, grok$/m);
 
     stdout = [];
     await main(['agents', 'enable', 'cursor', '--json'], io, deps);
-    expect(JSON.parse(out())).toMatchObject({ configPath: configPath(), denyAgents: ['grok'], chosen: ['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'muse'] });
+    expect(JSON.parse(out())).toMatchObject({ configPath: configPath(), denyAgents: ['grok'], chosen: ['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'muse', 'zcode'] });
 
     await main(['agents', 'only', 'claude', 'codex'], io, deps);
     expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ cursorAuto: false, denyAgents: ['grok'], allowAgents: ['claude', 'codex'] });
@@ -661,7 +661,7 @@ describe('agents', () => {
   it('rejects unknown agent ids and missing ids without touching the config', async () => {
     writeFileSync(configPath(), '{"denyAgents":["codex"]}');
     expect(await main(['agents', 'disable', 'gpt'], io, deps)).toBe(1);
-    expect(err()).toMatch(/unknown agent "gpt" \(known: claude, codex, cursor, grok, antigravity, opencode, muse\)/);
+    expect(err()).toMatch(/unknown agent "gpt" \(known: claude, codex, cursor, grok, antigravity, opencode, muse, zcode\)/);
     expect(await main(['agents', 'enable', 'gemini'], io, deps)).toBe(1);
     expect(err()).toMatch(/unknown agent "gemini"/);
     expect(await main(['agents', 'only'], io, deps)).toBe(1);

@@ -126,7 +126,7 @@ function effortPlan(req: RoutingRequest, config: Config): EffortPlan {
 
 /** The efforts a launch can ask for: the flag values the model supports, or its effort variants. */
 function offeredEfforts(model: LaunchModel): Effort[] {
-  const efforts = model.launch.kind === 'flag' ? model.efforts : (Object.keys(model.launch.ids) as Effort[]);
+  const efforts = model.launch.kind === 'variant' ? (Object.keys(model.launch.ids) as Effort[]) : model.launch.kind === 'flag' ? model.efforts : [];
   return [...efforts].sort((a, b) => EFFORT_LADDER.indexOf(a) - EFFORT_LADDER.indexOf(b));
 }
 
@@ -811,13 +811,14 @@ function compareRanked(a: Candidate, b: Candidate): number {
 // --- launch resolution ----------------------------------------------------------------------
 
 export function launchIds(m: LaunchModel): string[] {
-  const ids = m.launch.kind === 'flag' ? [m.launch.model] : [...Object.values(m.launch.ids), ...(m.launch.defaultId ? [m.launch.defaultId] : [])];
+  const ids = m.launch.kind !== 'variant' ? [m.launch.model] : [...Object.values(m.launch.ids), ...(m.launch.defaultId ? [m.launch.defaultId] : [])];
   return [m.modelId, ...ids];
 }
 
 /** The launch that applies an effort: the --effort flag, the effort variant's id, or nothing when the agent decides. */
 function resolve(model: LaunchModel, effort: Effort | null): Resolved {
   const { agent, launch, modelId } = model;
+  if (launch.kind === 'own') return { model: launch.model, effort: null, resolved: null, applied: 'provider-default', args: ['--agent', agent] };
   if (launch.kind === 'flag') {
     const args = ['--agent', agent, '--model', launch.model, ...(effort ? ['--effort', effort] : [])];
     return { model: launch.model, effort, resolved: effort, applied: effort ? 'flag' : 'provider-default', args };
@@ -840,7 +841,7 @@ function effortResolution(c: Candidate, plan: EffortPlan, r: Resolved): EffortRe
 
 /** "low/medium/high", or "provider-controlled" when the launch cannot set an effort. */
 function supportedEfforts(m: LaunchModel): string {
-  const efforts = m.launch.kind === 'flag' ? m.efforts : (Object.keys(m.launch.ids) as Effort[]);
+  const efforts = offeredEfforts(m);
   return efforts.length ? efforts.join('/') : 'provider-controlled';
 }
 

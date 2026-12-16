@@ -15,10 +15,12 @@ import { poolKey } from './quota.js';
 // subscription, whose provider prefix must first be checked against a live `opencode models` listing. Until
 // then OpenCode keeps "no usage window", and the key is ignored on purpose.
 
+// ZCode's entry carries the Z.AI coding plan's 5-hour (session) and weekly windows.
+//
 // Muse is read like any provider with a session and a weekly window: Orca's rate limits have a `muse` entry
 // with both (seen `unavailable` on a machine where Muse is not set up). An Orca without that entry leaves Muse
 // `unknown` with "Orca reports no usage for muse", which listing it here gives instead of "not reachable".
-const agents = ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'muse'] as const;
+const agents = ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'muse', 'zcode'] as const;
 
 interface OrcaPool {
   name?: unknown;

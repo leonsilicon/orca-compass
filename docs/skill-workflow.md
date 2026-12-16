@@ -130,7 +130,7 @@ directly and skip OrcaCompass. For a lasting constraint ("never use Grok"),
 write config with `orcacompass agents disable grok` instead of per-route flags.
 
 Supported agent IDs are `claude`, `codex`, `cursor`, `grok`, `antigravity`,
-`opencode`, and `muse`. Correct an unknown-ID warning and route again.
+`opencode`, `muse`, and `zcode`. Correct an unknown-ID warning and route again.
 OpenCode is a last resort by default; use `--agent opencode` only when the
 user asks for it. Its routes require an existing Orca worktree.
 

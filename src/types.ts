@@ -45,7 +45,7 @@ export const EFFORT_POLICIES: readonly EffortPolicy[] = ['efficient', 'balanced'
 export type Confidence = 'high' | 'medium' | 'low';
 export type AgentId = string;
 /** Every agent OrcaCompass knows, in display order. */
-export const AGENT_IDS: readonly AgentId[] = ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse'];
+export const AGENT_IDS: readonly AgentId[] = ['claude', 'codex', 'cursor', 'grok', 'antigravity', 'opencode', 'muse', 'zcode'];
 
 export interface ModelMeta {
   id: string;
@@ -112,7 +112,9 @@ export type Launch =
   // claude, codex: --model <model> --effort <effort>
   | { kind: 'flag'; model: string }
   // cursor: effort is baked into the model id
-  | { kind: 'variant'; ids: Partial<Record<Effort, string>>; defaultId?: string };
+  | { kind: 'variant'; ids: Partial<Record<Effort, string>>; defaultId?: string }
+  // zcode: the agent runs the model of its own config and takes neither --model nor --effort; `model` only names it
+  | { kind: 'own'; model: string };
 
 /**
  * Where a model's supported efforts come from, most trusted first: the agent CLI's own model list or cache
@@ -181,7 +183,7 @@ export type BuiltWith = Pick<Config, 'tierOverrides' | 'costBands'>;
 
 /** Every discovered model's profile, cached for `placementsTtlHours`. */
 export interface PlacementTable {
-  schemaVersion: 6;
+  schemaVersion: 7;
   version: string;
   builtAt: number;
   builtWith: BuiltWith;

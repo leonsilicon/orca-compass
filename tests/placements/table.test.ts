@@ -27,7 +27,7 @@ const fable: PlacedModel = {
 
 function tableFixture(patch: Partial<PlacementTable> = {}): PlacementTable {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     version: '0.1.0',
     builtAt: NOW,
     builtWith: builtWith(DEFAULT_CONFIG),
