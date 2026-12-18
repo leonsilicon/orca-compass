@@ -46,8 +46,6 @@ describe('DEFAULT_CONFIG', () => {
       rejectionTtlHours: 1,
       excludeNoZdr: false,
       cursorAuto: true,
-      preferRiskLimit: 90,
-      riskThresholds: { cautionPercent: 85, highPercent: 90 },
       reservations: {
         // Percentage points per worker and quota bucket: rows are buffer tiers, columns efforts.
         buffers: {
@@ -133,10 +131,10 @@ describe('loadConfig', () => {
   });
 
   it('deep-merges the file over the defaults', () => {
-    write('{"denyAgents":["cursor"],"riskThresholds":{"cautionPercent":80}}');
+    write('{"denyAgents":["cursor"],"reservations":{"pendingMinutes":7}}');
     const cfg = loadConfig();
     expect(cfg.denyAgents).toEqual(['cursor']);
-    expect(cfg.riskThresholds).toEqual({ cautionPercent: 80, highPercent: 90 });
+    expect(cfg.reservations).toEqual({ ...DEFAULT_CONFIG.reservations, pendingMinutes: 7 });
     expect(cfg.defaultEffort).toEqual(DEFAULT_CONFIG.defaultEffort);
   });
 
@@ -147,7 +145,6 @@ describe('loadConfig', () => {
       tierOverrides: { 'grok-4.7': 'advanced' },
       defaultEffort: { light: 'minimal' },
       costBands: [0.5, 4, 10],
-      riskThresholds: { cautionPercent: 70, highPercent: 82.5 },
       evidenceTtlHours: 1,
       usageStaleMinutes: 15,
       excludeNoZdr: true,
@@ -158,7 +155,7 @@ describe('loadConfig', () => {
     expect(cfg.pins.frontier).toEqual({ agent: 'claude', model: 'claude-fable-5-1' });
     expect(cfg.tierOverrides).toEqual({ 'grok-4.7': 'advanced' });
     expect(cfg.defaultEffort).toEqual({ ...DEFAULT_CONFIG.defaultEffort, light: 'minimal' });
-    expect(cfg).toMatchObject({ costBands: [0.5, 4, 10], riskThresholds: { cautionPercent: 70, highPercent: 82.5 }, evidenceTtlHours: 1, usageStaleMinutes: 15, excludeNoZdr: true, cursorAuto: false });
+    expect(cfg).toMatchObject({ costBands: [0.5, 4, 10], evidenceTtlHours: 1, usageStaleMinutes: 15, excludeNoZdr: true, cursorAuto: false });
   });
 
   it('ignores the retired priceThresholds key', () => {
@@ -202,10 +199,10 @@ describe('loadConfig', () => {
   it('does not let a loaded config mutate the defaults', () => {
     write('{"denyAgents":["cursor"]}');
     const loaded = loadConfig();
-    loaded.riskThresholds.cautionPercent = 1;
+    loaded.defaultEffort.light = 'max';
     loaded.reservations.buffers.xpremium.xhigh = 99;
     loaded.reservations.overrides.push({ agent: 'claude', scale: 2 });
-    expect(DEFAULT_CONFIG.riskThresholds.cautionPercent).toBe(85);
+    expect(DEFAULT_CONFIG.defaultEffort.light).toBe('low');
     expect(DEFAULT_CONFIG.reservations.buffers.xpremium.xhigh).toBe(3.5);
     expect(DEFAULT_CONFIG.reservations.overrides).toEqual([]);
     expect(DEFAULT_CONFIG.denyAgents).toEqual([]);
@@ -259,37 +256,27 @@ describe('loadConfig', () => {
   });
 
   it('ignores the keys of the removed headroom projection and flat hand-out buffer, with a warning each', () => {
-    write('{"thresholds":{"longPercent":90},"usageRiskLimit":80,"handoutMinutes":5,"handoutPercent":"x","preferRiskLimit":95}');
+    write('{"thresholds":{"longPercent":90},"usageRiskLimit":80,"handoutMinutes":5,"handoutPercent":"x"}');
     const warnings: string[] = [];
     const cfg = loadConfig(undefined, (m) => warnings.push(m));
-    expect(cfg).toEqual({ ...DEFAULT_CONFIG, preferRiskLimit: 95 });
-    expect(warnings).toEqual([
-      ...['thresholds', 'usageRiskLimit', 'handoutMinutes', 'handoutPercent']
-        .map((key) => `${key} is no longer used (usage is no longer projected; see riskThresholds and reservations)`),
-      // 95 is above the default high-risk threshold of 90.
-      'preferRiskLimit (95%) is above riskThresholds.highPercent (90%): a preferred route is taken in the high-risk range up to 95%',
-    ]);
+    expect(cfg).toEqual(DEFAULT_CONFIG);
+    expect(warnings).toEqual(['thresholds', 'usageRiskLimit', 'handoutMinutes', 'handoutPercent']
+      .map((key) => `${key} is no longer used (usage is no longer projected; see reservations)`));
     for (const key of ['thresholds', 'usageRiskLimit', 'handoutMinutes', 'handoutPercent']) expect(cfg).not.toHaveProperty(key);
   });
 
-  it('keeps preferRiskLimit independent of riskThresholds.highPercent and warns when it is above it', () => {
-    const load = (text: string) => {
-      write(text);
-      const warnings: string[] = [];
-      return { cfg: loadConfig(undefined, (m) => warnings.push(m)), warnings };
-    };
-    // Defaults (90 and 90), or a limit at or below the threshold: no warning.
-    expect(load('{}').warnings).toEqual([]);
-    expect(load('{"preferRiskLimit":80}').warnings).toEqual([]);
-    expect(load('{"riskThresholds":{"highPercent":95}}').warnings).toEqual([]);
-    // A lowered threshold under the default limit warns, and neither value is changed.
-    const lowered = load('{"riskThresholds":{"cautionPercent":70,"highPercent":80}}');
-    expect(lowered.cfg).toMatchObject({ preferRiskLimit: 90, riskThresholds: { cautionPercent: 70, highPercent: 80 } });
-    expect(lowered.warnings).toEqual(['preferRiskLimit (90%) is above riskThresholds.highPercent (80%): a preferred route is taken in the high-risk range up to 90%']);
-    // An explicit limit above the default threshold warns too; it is not capped.
-    const explicit = load('{"preferRiskLimit":150}');
-    expect(explicit.cfg.preferRiskLimit).toBe(150);
-    expect(explicit.warnings).toEqual(['preferRiskLimit (150%) is above riskThresholds.highPercent (90%): a preferred route is taken in the high-risk range up to 150%']);
+  it('ignores the removed risk thresholds and preference limit, with a warning each', () => {
+    // Only a quota at 100% reported usage holds a route back: an old config's limits, valid or not, change nothing.
+    write('{"riskThresholds":{"cautionPercent":70,"highPercent":80},"preferRiskLimit":150,"denyAgents":["cursor"]}');
+    const warnings: string[] = [];
+    const cfg = loadConfig(undefined, (m) => warnings.push(m));
+    expect(cfg).toEqual({ ...DEFAULT_CONFIG, denyAgents: ['cursor'] });
+    expect(cfg).not.toHaveProperty('riskThresholds');
+    expect(cfg).not.toHaveProperty('preferRiskLimit');
+    expect(warnings).toEqual(['riskThresholds', 'preferRiskLimit']
+      .map((key) => `${key} is no longer used (only a quota at 100% reported usage holds a route back)`));
+    write('{"riskThresholds":5,"preferRiskLimit":"x"}');
+    expect(loadConfig()).toEqual(DEFAULT_CONFIG);
   });
 
   it('accepts a reservation override scale between 0 and 100 and rejects anything else', () => {
@@ -349,10 +336,6 @@ describe('loadConfig', () => {
       'null',
       '{"denyAgents":"cursor"}',
       '{"allowAgents":[1]}',
-      '{"riskThresholds":{"cautionPercent":"85"}}',
-      '{"riskThresholds":5}',
-      '{"riskThresholds":{"highPercent":120}}',
-      '{"riskThresholds":{"cautionPercent":95,"highPercent":90}}',
       '{"reservations":[]}',
       '{"reservations":{"buffers":{"huge":{"low":1}}}}',
       '{"reservations":{"buffers":{"daily":{"max":1}}}}',
@@ -374,8 +357,6 @@ describe('loadConfig', () => {
       '{"pins":{"daily":{"model":"claude-sonnet-5-5"}}}',
       '{"pins":{"daily":{"agent":"claude","model":5}}}',
       '{"tierOverrides":[]}',
-      '{"preferRiskLimit":-1}',
-      '{"preferRiskLimit":"100"}',
       '{"banModels":"grok"}',
       '{"lastResortAgents":"opencode"}',
     ]) {
@@ -462,9 +443,9 @@ describe('writeAgentChoice', () => {
 });
 
 describe('preferences and bans in the config', () => {
-  it('accepts a preference with an agent only, a risk limit and a ban list', () => {
-    write('{"pins":{"daily":{"agent":"codex"}},"preferRiskLimit":150,"banModels":["grok","claude-opus-5"]}');
-    expect(loadConfig()).toMatchObject({ pins: { daily: { agent: 'codex' } }, preferRiskLimit: 150, banModels: ['grok', 'claude-opus-5'] });
+  it('accepts a preference with an agent only and a ban list', () => {
+    write('{"pins":{"daily":{"agent":"codex"}},"banModels":["grok","claude-opus-5"]}');
+    expect(loadConfig()).toMatchObject({ pins: { daily: { agent: 'codex' } }, banModels: ['grok', 'claude-opus-5'] });
   });
 });
 
@@ -476,8 +457,8 @@ describe('updateConfigFile', () => {
     });
     expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ cursorAuto: false, pins: { daily: { agent: 'codex' } } });
     expect(configErrorOf(() => updateConfigFile((raw) => {
-      raw.preferRiskLimit = -5;
-    })).message).toMatch(/preferRiskLimit/);
+      raw.usageStaleMinutes = -5;
+    })).message).toMatch(/usageStaleMinutes/);
     expect(JSON.parse(readFileSync(configPath(), 'utf8'))).toEqual({ cursorAuto: false, pins: { daily: { agent: 'codex' } } });
   });
 });

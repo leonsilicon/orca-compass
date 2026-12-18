@@ -24,8 +24,6 @@ export const DEFAULT_CONFIG: Config = {
   rejectionTtlHours: 1,
   excludeNoZdr: false,
   cursorAuto: true,
-  preferRiskLimit: 90,
-  riskThresholds: { cautionPercent: 85, highPercent: 90 },
   reservations: {
     buffers: DEFAULT_BUFFERS,
     overrides: [],
@@ -71,16 +69,13 @@ export function loadConfig(path = configPath(), warn?: (message: string) => void
       if (Object.hasOwn(raw, 'classWeight')) warn?.('classWeight is no longer used (OrcaCompass 0.2.2 scores models by evidence alone; cost tiers come from price, see costBands)');
       if (Object.hasOwn(raw, 'modelsDevTtlHours')) warn?.('modelsDevTtlHours is no longer used (the evidence snapshot is the catalog; see evidenceTtlHours)');
       for (const key of REMOVED_QUOTA_KEYS) {
-        if (Object.hasOwn(raw, key)) warn?.(`${key} is no longer used (usage is no longer projected; see riskThresholds and reservations)`);
+        if (Object.hasOwn(raw, key)) warn?.(`${key} is no longer used (usage is no longer projected; see reservations)`);
+      }
+      for (const key of REMOVED_LIMIT_KEYS) {
+        if (Object.hasOwn(raw, key)) warn?.(`${key} is no longer used (only a quota at 100% reported usage holds a route back)`);
       }
     }
-    const config = merge(raw, warn);
-    // The preference limit is the user's own and stays independent of the risk thresholds; say when it lets a
-    // preferred route run past the high-risk threshold automatic routing stops at.
-    if (config.preferRiskLimit > config.riskThresholds.highPercent) {
-      warn?.(`preferRiskLimit (${config.preferRiskLimit}%) is above riskThresholds.highPercent (${config.riskThresholds.highPercent}%): a preferred route is taken in the high-risk range up to ${config.preferRiskLimit}%`);
-    }
-    return config;
+    return merge(raw, warn);
   } catch (e) {
     if (e instanceof Invalid) throw new ConfigError(path, e.message);
     throw e;
@@ -89,6 +84,8 @@ export function loadConfig(path = configPath(), warn?: (message: string) => void
 
 /** Keys of the predictive headroom and flat hand-out buffer, ignored since the quota redesign. */
 const REMOVED_QUOTA_KEYS = ['thresholds', 'usageRiskLimit', 'handoutMinutes', 'handoutPercent'] as const;
+/** Keys of the risk thresholds and the preference limit, ignored since only 100% limits count. */
+const REMOVED_LIMIT_KEYS = ['riskThresholds', 'preferRiskLimit'] as const;
 
 class Invalid extends Error {}
 
@@ -260,13 +257,6 @@ function merge(raw: unknown, warn?: (message: string) => void): Config {
   if (r.tierOverrides !== undefined) {
     for (const [k, v] of Object.entries(obj(r.tierOverrides, 'tierOverrides'))) c.tierOverrides[k] = costOverride(v, `tierOverrides.${k}`);
   }
-  if (r.riskThresholds !== undefined) {
-    const t = obj(r.riskThresholds, 'riskThresholds');
-    for (const k of ['cautionPercent', 'highPercent'] as const) {
-      if (t[k] !== undefined) c.riskThresholds[k] = percent(t[k], `riskThresholds.${k}`);
-    }
-    if (c.riskThresholds.cautionPercent > c.riskThresholds.highPercent) throw new Invalid('riskThresholds.cautionPercent must not exceed riskThresholds.highPercent');
-  }
   if (r.reservations !== undefined) {
     const v = obj(r.reservations, 'reservations');
     if (v.buffers !== undefined) {
@@ -307,7 +297,6 @@ function merge(raw: unknown, warn?: (message: string) => void): Config {
     if (typeof r.cursorAuto !== 'boolean') throw new Invalid('cursorAuto must be a boolean');
     c.cursorAuto = r.cursorAuto;
   }
-  if (r.preferRiskLimit !== undefined) c.preferRiskLimit = num(r.preferRiskLimit, 'preferRiskLimit');
   if (r.banModels !== undefined) c.banModels = strings(r.banModels, 'banModels');
   if (r.lastResortAgents !== undefined) c.lastResortAgents = strings(r.lastResortAgents, 'lastResortAgents');
   c.update = updateSection(r.update, warn);
@@ -369,19 +358,6 @@ export function setPin(raw: Obj, tier: Tier, pin: Preference | undefined): void 
 export function setBans(raw: Obj, banModels: string[]): void {
   if (banModels.length > 0) raw.banModels = banModels;
   else delete raw.banModels;
-}
-
-/** A percent such as "120" or "120%" for `preferRiskLimit`, or undefined when it is not a non-negative number. */
-export function parsePercent(text: string): number | undefined {
-  const t = text.trim().replace(/%$/, '');
-  const n = Number(t);
-  return t !== '' && Number.isFinite(n) && n >= 0 ? n : undefined;
-}
-
-/** The default limit removes the key. */
-export function setPreferRiskLimit(raw: Obj, percent: number): void {
-  if (percent === DEFAULT_CONFIG.preferRiskLimit) delete raw.preferRiskLimit;
-  else raw.preferRiskLimit = percent;
 }
 
 /** Sets `update.mode`, keeping the section's other keys and their order. */

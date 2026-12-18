@@ -80,7 +80,7 @@ describe('the buffer table', () => {
 describe('a bucket: reported, reserved and effective usage', () => {
   it('#1 treats a valid 0% as completely available before reservations', () => {
     expect(weeklyOf(0, [])).toMatchObject({ reported: 0, reserved: 0, workers: 0, effective: 0, remaining: 100, status: 'available', stale: false });
-    expect(classify(0, 0, config.riskThresholds)).toBe('available');
+    expect(classify(0)).toBe('available');
   });
 
   it('#3 keeps missing usage unknown, never 0', () => {
@@ -109,22 +109,20 @@ describe('a bucket: reported, reserved and effective usage', () => {
     expect(weeklyOf(40, [], { updatedAt: NOW - 121 * MIN })).toMatchObject({ reported: null, status: 'unknown', stale: true, note: 'usage unknown: the last snapshot is 2h old' });
   });
 
-  it('classifies effective usage by the risk thresholds and tells exhausted from fully reserved', () => {
-    const t = config.riskThresholds;
-    expect([0, 84.99, 85, 89.99, 90, 99.99].map((n) => classify(n, n, t))).toEqual(['available', 'available', 'caution', 'caution', 'high', 'high']);
-    expect(classify(100, 100, t)).toBe('exhausted');
-    expect(classify(96, 100, t)).toBe('reserved');
-    expect(classify(null, null, t)).toBe('unknown');
-    expect(classify(50, 60, { cautionPercent: 55, highPercent: 70 })).toBe('caution');
+  it('classifies by reported usage alone: only 100% is exhausted', () => {
+    expect([0, 84.99, 85, 89.99, 90, 96, 99.99].map((n) => classify(n))).toEqual(Array(7).fill('available'));
+    expect(classify(100)).toBe('exhausted');
+    expect(classify(null)).toBe('unknown');
   });
 
   it('#17 caps effective and prospective usage at 100% and keeps the reservation records accurate', () => {
     const workers = [worker(), worker(), worker()];
     const b = weeklyOf(99, workers);
-    expect(b).toMatchObject({ reported: 99, reserved: 7.5, workers: 3, effective: 100, remaining: 0, status: 'reserved' });
+    expect(b).toMatchObject({ reported: 99, reserved: 7.5, workers: 3, effective: 100, remaining: 0, status: 'available' });
     const u = usageOf('claude', [pool('weekly', 99)]);
     const q = candidateQuota(u, ['weekly'], { tier: 'xpremium', effort: 'xhigh' }, workers, config, NOW);
-    expect(q.buckets[0]).toMatchObject({ buffer: 3.5, prospective: 100, prospectiveStatus: 'reserved' });
+    // Reservations reaching 100% rank the bucket last but never hold it back: only reported usage does.
+    expect(q.buckets[0]).toMatchObject({ buffer: 3.5, prospective: 100, prospectiveStatus: 'available' });
     expect(workers.every((w) => w.tier === 'xpremium' && w.effort === 'medium')).toBe(true);
   });
 });
@@ -261,11 +259,13 @@ describe('a bucket: the clock and the pace score', () => {
     expect(isPoolTotal('cursor', 'bucket:Other Models', Object.values(both.pools))).toBe(false);
   });
 
-  it('never lets the score change a status: the thresholds read usage alone', () => {
-    // 95% elapsed and 92% used: a positive score, and high risk.
+  it('never lets the score change a status: reported usage alone decides it', () => {
+    // 95% elapsed and 92% used: a positive score, and available.
     const late = at(10080, 0.05 * 168, 92);
     expect(late.score).toBeCloseTo(3, 10);
-    expect(late.status).toBe('high');
+    expect(late.status).toBe('available');
+    // 100% used is exhausted, whatever the clock says.
+    expect(at(10080, 0.05 * 168, 100).status).toBe('exhausted');
     // Far ahead of the clock, and available.
     expect(at(10080, 0.99 * 168, 60)).toMatchObject({ status: 'available' });
     expect(at(10080, 0.99 * 168, 60).score).toBeCloseTo(-59, 10);
@@ -304,9 +304,12 @@ describe('reservations are per quota bucket', () => {
   it('#15 evaluates every applicable window on its own and lets the most restrictive one decide', () => {
     const u = usageOf('claude', [pool('session', 88), pool('weekly', 10), pool('fableWeekly', 40)]);
     const q = candidateQuota(u, ['session', 'weekly', 'fableWeekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW);
-    expect(q.buckets.map((b) => [b.pool, b.prospective, b.prospectiveStatus])).toEqual([['session', 90.5, 'high'], ['weekly', 12.5, 'available'], ['fableWeekly', 42.5, 'available']]);
-    // Never the sum of the windows: the session alone makes it high risk and binds the route.
-    expect(q).toMatchObject({ status: 'high', binding: 'claude:acct-a:session', remaining: 12, prospective: 90.5 });
+    expect(q.buckets.map((b) => [b.pool, b.prospective, b.prospectiveStatus])).toEqual([['session', 90.5, 'available'], ['weekly', 12.5, 'available'], ['fableWeekly', 42.5, 'available']]);
+    // Never the sum of the windows: the session alone binds the route.
+    expect(q).toMatchObject({ status: 'available', binding: 'claude:acct-a:session', remaining: 12, prospective: 90.5 });
+    // One window at 100% reported usage makes the whole route exhausted, however much the others have left.
+    const full = usageOf('claude', [pool('session', 100), pool('weekly', 10), pool('fableWeekly', 40)]);
+    expect(candidateQuota(full, ['session', 'weekly', 'fableWeekly'], { tier: 'xpremium', effort: 'medium' }, [], config, NOW).status).toBe('exhausted');
     // A worker on three windows reserves once on each, not three times on one.
     const w = worker({ pools: ['session', 'weekly', 'fableweekly'] });
     expect(Object.values(u.pools).map((p) => bucketQuota(u, p, [w], config, NOW).reserved)).toEqual([2.5, 2.5, 2.5]);
@@ -366,7 +369,7 @@ describe('the buffer is rebuilt on every snapshot, never accumulated', () => {
 
   it('#16 uses the new baseline when the quota resets under a running worker', () => {
     const running = [worker()];
-    expect(weeklyOf(96, running)).toMatchObject({ effective: 98.5, status: 'high' });
+    expect(weeklyOf(96, running)).toMatchObject({ effective: 98.5, status: 'available' });
     const reset = usageOf('claude', [pool('weekly', 1, { resetsAt: NOW + 7 * 86_400_000 })], { updatedAt: NOW + 5 * MIN });
     expect(bucketQuota(reset, reset.pools.weekly, reconcile(running, { claude: reset }, NOW + 5 * MIN, cfg), config, NOW + 5 * MIN))
       .toMatchObject({ reported: 1, reserved: 2.5, effective: 3.5, status: 'available' });

@@ -171,11 +171,11 @@ reserved; see [`route` exits 1](#route-exits-1-quota-could-not-be-reserved).
 
 - `none` with `no usable agent`: no agent passed the checks above. Run
   `orcacompass agents`.
-- `decide`: nothing was picked, on purpose. No eligible route is below the
-  risk threshold, or only routes with lower requirements exist. `options` says
-  what can be done: `wait` (with `until` only when Orca reports a reset time),
-  `use` a route at high usage with its `--use` flag, or `lower` the needs or
-  the demand. The reasons list the same as `WAIT:`, `USE:` and `LOWER:`
+- `decide`: nothing was picked, on purpose. Every eligible route has a quota
+  at 100% reported usage, or only routes with lower requirements exist.
+  `options` says what can be done: `wait` (with `until` only when Orca reports
+  a reset time), `use` an offered route (such as a last-resort agent) with its
+  `--use` flag, or `lower` the needs or the demand. The reasons list the same as `WAIT:`, `USE:` and `LOWER:`
   lines.
 - `decide` with `no model covers the job`: agents are usable, but no model
   meets the needs. `options.lower` lists the nearest ones with what each
@@ -187,12 +187,8 @@ reserved; see [`route` exits 1](#route-exits-1-quota-could-not-be-reserved).
   lines in `reasons`. Eligible routes from all cost tiers compete, and the
   quota bucket with the highest pace score comes first; a cheaper model loses
   when its bucket scores lower (less capacity to spare for the time left in
-  its window), its usage is unknown, or its quota is at the threshold. Inside one bucket the cheaper model always goes first. See
+  its window), its usage is unknown, or its quota is exhausted (100% reported usage). Inside one bucket the cheaper model always goes first. See
   [Ranking eligible routes](tiers-and-routing.md#ranking-covering-routes).
-- A warning `<window> quota would be N% used with this worker (caution)`: the
-  pick is between `riskThresholds.cautionPercent` and `highPercent` and
-  nothing below that was eligible. The route is still valid; keep the job
-  small.
 - A quota looks fuller than Orca shows: the difference is `reserved` for
   workers already routed. `orcacompass status` lists them. They are released
   when Orca's usage refresh covers the finished workers; end one with
@@ -286,8 +282,9 @@ wrong type the message names the key, such as `usageStaleMinutes must be a
 non-negative number`.
 
 Unknown keys are ignored without a warning (retired `scoreWeight`, `classWeight`,
-`modelsDevTtlHours`, `thresholds`, `usageRiskLimit`, `handoutMinutes` and
-`handoutPercent` have specific migration warnings), so a setting that has no effect is
+`modelsDevTtlHours`, `thresholds`, `usageRiskLimit`, `handoutMinutes`,
+`handoutPercent`, `riskThresholds` and `preferRiskLimit` have specific migration
+warnings), so a setting that has no effect is
 often a typo, such as `denyAgent` for `denyAgents`. Invalid values in the
 `update` section produce a warning instead of exit code 2 (an invalid `mode` or
 non-object section falls back to `off`, an invalid `checkIntervalHours` to `24`,

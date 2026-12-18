@@ -168,7 +168,7 @@ changing a Claude or GPT family.
 
 Behavior changes must come with tests. Use deterministic synthetic inputs and
 fixed times to show the previous failure and the intended route.
-Cover affected boundaries: risk thresholds, stale or unknown usage, ties,
+Cover affected boundaries: exhausted (100%) quotas, stale or unknown usage, ties,
 pins, reservations and their lifecycle, upgrades, Cursor Auto, effort
 eligibility, or missing score anchors. Changes to the reservation ledger need
 a test with several processes (see `tests/routing/reservations.test.ts`).

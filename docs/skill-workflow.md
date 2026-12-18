@@ -34,18 +34,15 @@ setting:
    (agent, model, `usagePercent`, `blocked`). Apply the option's `model` with
    `orcacompass prefer <tier> <agent> <model>` (naming an effort-variant id
    honors that variant's encoded effort), clear with
-   `orcacompass prefer clear <tier>`, and change the limit with
-   `orcacompass prefer --risk-limit <percent>`. A favorite is used while its
-   prospective usage stays below `config.preferRiskLimit` (default
-   `defaultPreferRiskLimit`, 90%; capped at 100%, so a favorite is never
-   routed automatically onto a fully reserved or exhausted quota) on every
-   quota it draws on; at or above it, routing goes on without the favorite,
-   with a warning.
+   `orcacompass prefer clear <tier>`. A favorite is used unless a quota it
+   draws on is at 100% reported usage (`blocked`); then routing goes on
+   without the favorite, with a warning. `usagePercent` only informs the
+   choice.
 3. **Bans:** show `families` and `config.banModels`. Apply model or family
    bans with `orcacompass ban <entry>...` and remove them with
    `orcacompass unban <entry>...`. Use agent selection for whole agents.
 4. **Finish:** run `orcacompass setup --complete --json` even if all defaults
-   were kept. Summarize agents, favorites and their limit, bans, one example
+   were kept. Summarize agents, favorites, bans, one example
    route per tier (including warnings), and `configPath`.
 
 Use these commands to write config; do not edit it by hand. The user can
@@ -114,7 +111,7 @@ Options the orchestrator may add:
 | `--agent <id>` (repeatable) | The user restricted the job to some agents. Also lifts OpenCode's last-resort status for this route |
 | `--exclude-agent <id>` (repeatable) | The user excluded an agent for this job |
 | `--effort <e>` | Only when the user asked for a specific effort. Never snapped: routes that cannot apply it exactly are left out |
-| `--use <agent>/<model>` | The answer to a `decide`: take that route as it is, despite risk or a shortfall |
+| `--use <agent>/<model>` | The answer to a `decide`: take that route as it is, despite a shortfall |
 | `--dry-run` | Decide without reserving quota |
 
 ::: info Requirements are never lowered automatically
@@ -142,12 +139,11 @@ without `--effort`.
 Routing is quota first: the quota bucket with the highest
 [pace score](tiers-and-routing.md#pace-score) decides (the share of its window
 that has elapsed minus its usage), and in it the most economical eligible
-route below the risk threshold is taken. Usage is what Orca reports plus what
-is reserved for workers already routed, plus this worker's own buffer; nothing
-is forecast. The score only orders routes: a negative one is no warning. A quota is
-exhausted only when Orca reports it as 100% used. A pick in the caution range
-(85% to below 90%) carries a warning; relay it. From 90% nothing is picked
-automatically. Prices never change evidence scores or need cuts.
+route is taken. Usage is what Orca reports plus what is reserved for workers
+already routed, plus this worker's own buffer; nothing is forecast. Reservations
+rank routes but never hold one back, and a negative score is no warning. A
+route is held back only when a quota it draws on is exhausted: Orca reports it
+as 100% used. Prices never change evidence scores or need cuts.
 
 Parse the JSON and read `status`, `reasons`, `warnings`, `confidence`,
 `quota`, `downgraded` and `upgraded`. Exit code 0 alone does not mean a
@@ -225,12 +221,11 @@ closed when Orca reports it finished.
 | `downgraded: true` | Only for a route chosen explicitly (a preferred model, or `--use`). Mention the downgrade and reason in the worker's task spec. Effort is not raised to make up for a weaker model; narrow the task or add checks |
 | `coverageNote` | The preferred or `--use` model has no benchmark data on an axis the job needs, so task coverage could not be verified. Not a downgrade. Mention it in the worker's task spec and add checks |
 | `upgraded: true` | Surface the warning. No route at or below the cost tier at the step of the requested tier is eligible (`standard` for a `daily` job), so a pricier cost tier was used. See [Outcomes](tiers-and-routing.md#outcomes-ok-decide-none) |
-| warning `<window> quota would be N% used with this worker (caution); …` | The pick is in the caution range because no route was available below it (`riskThresholds`). Relay it and keep the job small |
 | warning `usage of <agent> is unknown: …` | The route was taken without a quota check. Say so |
 | `effort.applied` | `flag`, `model-id`, or `provider-default` (the agent decides). Never claim an effort was set when it is `provider-default` |
 | `effort.adjusted: true` | The route cannot apply the exact target. It applies the next higher effort it offers (a lower one only when neither `--demand` nor `--effort` was given). Report the target and the resolved effort when relevant. Do not reroute only for this |
 | warning `… is a last-resort agent …` | The route costs money per token or runs on this machine; tell the user before launching several workers on it |
-| `status: "decide"` | Nothing was picked and there are no `launchArgs`. Read `options` and choose, asking the user when the choice is theirs: **WAIT** (`options.wait`; `until` in epoch ms only when a reset time is reported, never invent one), **USE** a route at high usage by adding its `use` flag to the same call (an entry with `preferred: true` is the user's preference for the tier, held back by `preferRiskLimit`; `lastResort: true` marks a last-resort agent offered when nothing else can take the job or alongside elevated-risk options), or **LOWER** the requirements: route again with a lower `--need` or `--demand`, or take a listed route as it is with its `use` flag |
+| `status: "decide"` | Nothing was picked and there are no `launchArgs`. Read `options` and choose, asking the user when the choice is theirs: **WAIT** (`options.wait`; `until` in epoch ms only when a reset time is reported, never invent one), **USE** an offered route by adding its `use` flag to the same call (`lastResort: true` marks a last-resort agent offered when nothing else can take the job; an exhausted route is never offered), or **LOWER** the requirements: route again with a lower `--need` or `--demand`, or take a listed route as it is with its `use` flag |
 | `status: "none"` | Say no recommendation was available. Use Orca's defaults only where they respect the user's explicit constraints, and keep any explicit agent or model choice. If no route can apply an explicit effort, report the available levels and ask before launching with another effort or none |
 | command missing | Say OrcaCompass was absent. If it stopped starting, give `npm install -g orcacompass@latest` as the repair and run it only if asked. Use the same default fallback only if it respects the user's explicit constraints; otherwise ask first |
 | exit 1 | Usage or runtime error, including a route whose quota could not be reserved (nothing on stdout, nothing routed): fix the command or report it |
@@ -238,7 +233,7 @@ closed when Orca reports it finished.
 | low confidence | Usage unknown: not reported, more than 4x `usageStaleMinutes` old, or a window reset since the snapshot. Do not invent percentages |
 | medium confidence | Usage moderately stale (the reason says "usage 45m old"), or the last valid snapshot standing in because Orca could not be read |
 | catalog source `snapshot` | Metadata may be old; run `orcacompass refresh` when online |
-| warning `preferred … skipped: …` | The user's favorite would reach its usage limit or its quota is exhausted; tell them the line |
+| warning `preferred … skipped: …` | A quota the user's favorite draws on is at 100% reported usage, or it cannot apply the effort; tell them the line |
 
 ## Managing providers through the Skill
 

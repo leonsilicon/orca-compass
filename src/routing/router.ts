@@ -4,7 +4,7 @@ import { coverage, cutFor, EVIDENCE_ORDER, jobEvidence, needWeightedScore } from
 import { needsFromTier, tierOfNeeds, type Needs } from './needs.js';
 import { DEMAND_EFFORT, EFFORT_LADDER } from './effort.js';
 import {
-  bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, pointsText, poolKey, scopeOf, scoreText, statusText,
+  bufferEffortOf, bufferTierOf, buildQuotaView, candidateBucketText, candidateQuota, displayPool, duration, percentText, poolKey, scopeOf, scoreText, statusText,
   type BufferEffort, type BufferTier, type CandidateBucket, type CandidateQuota, type QuotaStatus,
 } from './quota.js';
 import { unblockCommand, type Rejection } from './rejection.js';
@@ -45,11 +45,11 @@ import {
 //      quota bucket it draws on, and each bucket a pace score: the percent of its window that has elapsed
 //      minus its effective usage. The bucket with the lowest score is the route's binding bucket.
 //   3. Quota first. Buckets are ranked by pace score, highest first. In the best bucket the most economical
-//      route is taken whose prospective usage, on all of its buckets, is below the threshold; a route over
-//      it is passed over for the next route in the same bucket, then for the next bucket.
-//   4. No route below the automatic threshold: the decision goes back to the Orchestrator (WAIT, USE, LOWER).
+//      route is taken unless a bucket it draws on reports 100% usage; such a route is passed over for the
+//      next route in the same bucket, then for the next bucket. Reservations rank routes but never hold one back.
+//   4. No route can be taken automatically: the decision goes back to the Orchestrator (WAIT, USE, LOWER).
 // Usage is never extrapolated: only what is reported now, what is reserved now and how much of the window
-// has passed count. The score only orders routes; the thresholds alone decide what may be taken.
+// has passed count. The score only orders routes; only reported usage at 100% decides what may not be taken.
 
 interface Candidate {
   model: PlacedModel;
@@ -212,7 +212,7 @@ function selectRoute(req: RoutingRequest, env: Environment, config: Config): Rou
   if (first.decision.status === 'ok') return first;
   const second = routeOnce(req, env, config, []);
   if (first.decision.status === 'none' && second.decision.status === 'decide') {
-    // Nothing else can take the job and the last resort cannot take it automatically either (high risk, lower
+    // Nothing else can take the job and the last resort cannot take it automatically either (exhausted quota, lower
     // requirements): its WAIT, USE and LOWER go to the Orchestrator instead of "nothing can take the job".
     const offered = [...(second.decision.options?.use ?? []), ...(second.decision.options?.lower ?? [])].filter((o) => deferred.includes(o.agent));
     for (const o of offered) o.lastResort = true;
@@ -226,7 +226,7 @@ function selectRoute(req: RoutingRequest, env: Environment, config: Config): Rou
   const billing = billingOf(second.decision, env);
   const options = first.decision.options;
   if (options && options.use.length > 0) {
-    // Another agent can still take the job at elevated risk: that is the Orchestrator's call, with the last resort as one more option.
+    // Another agent is still offered for the job: that is the Orchestrator's call, with the last resort as one more option.
     const fallback: RouteOption = {
       agent: last.agent, model: last.model, effort: last.effort, tier: second.decision.tier ?? null, quota: second.decision.quota ?? null,
       reason: `last-resort agent (lastResortAgents): ${billing}`, use: useFlag(last.agent, last.model), lastResort: true,
@@ -265,10 +265,10 @@ export function isPreferredRoute(d: Pick<Decision, 'route'>, pin: Preference | u
   return model !== undefined && launchIds(model).includes(pin.model);
 }
 
-/** Statuses a route may be taken at without asking: below the high-risk threshold, or with usage that cannot be read. */
-const AUTOMATIC: readonly Standing[] = ['available', 'caution', 'unknown', 'untracked'];
+/** Statuses a route may be taken at without asking: anything but a quota whose reported usage is 100%. */
+const AUTOMATIC: readonly Standing[] = ['available', 'unknown', 'untracked'];
 type Standing = QuotaStatus | 'untracked';
-const STANDING_ORDER: readonly Standing[] = ['available', 'caution', 'unknown', 'untracked', 'high', 'reserved', 'exhausted'];
+const STANDING_ORDER: readonly Standing[] = ['available', 'unknown', 'untracked', 'exhausted'];
 const standing = (c: Candidate): Standing => (c.quota === null ? 'untracked' : c.quota.status);
 
 function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferred: readonly AgentId[]): RoutePlan {
@@ -300,14 +300,6 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
   const pin = config.pins[requested];
   // An explicit model preference for this tier names the candidate (an agent-only preference names no model).
   const pinned = (c: Candidate): boolean => !!pin?.model && c.model.agent === pin.agent && launchIds(c.model).includes(pin.model);
-  // A preferred model held back only by preferRiskLimit, when automatic routing would never offer it: it goes
-  // back to the Orchestrator as a USE option (and with WAIT), never into automatic routing or LOWER.
-  let held: { cand: Candidate; over: CandidateBucket } | undefined;
-  // A quota that would be fully reserved is never taken automatically, however high the user set the limit:
-  // at 100% the preference goes back to the Orchestrator (WAIT or USE).
-  const preferLimit = Math.min(config.preferRiskLimit, 100);
-  const overPreferLimit = (b: CandidateBucket): boolean => b.prospectiveStatus === 'reserved' || (b.prospective !== null && b.prospective >= preferLimit);
-  const preferLimitText = config.preferRiskLimit > 100 ? `limit 100%: preferRiskLimit ${config.preferRiskLimit}% never takes a fully reserved quota` : `limit ${preferLimit}%`;
   // A preference naming an effort variant (`claude-sonnet-5-5-high`) launches that variant. It is a candidate of
   // its own, so the model's automatic candidate keeps the planned effort when the preference is not taken.
   const automaticOf = new Map<Candidate, Candidate>();
@@ -319,8 +311,6 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
   };
   /** The model's automatic candidate: the candidate itself unless it is the variant a preference names. */
   const automaticSelf = (c: Candidate): Candidate => automaticOf.get(c) ?? c;
-  /** The automatic candidate of the held preference's model, which is offered once: as the preference. */
-  const heldModel = (): Candidate | undefined => (held ? automaticSelf(held.cand) : undefined);
   /** Why coverage could not be checked: benchmark data is missing on a needed axis. Undefined when it was checked. */
   const coverageNote = (c: Candidate, how: 'automatic' | 'preferred' | 'chosen'): string | undefined => {
     if (c.quality === null || c.unknown.length === 0 || how === 'automatic') return undefined;
@@ -355,7 +345,7 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
       if (down) reasons.push(`preferred route does not cover the job: ${cand.below.map(({ axis, score, cut }) => `${axis} ${score ?? 'unranked'} < ${cut}`).join(', ')}`);
     }
     if (how === 'chosen') {
-      reasons.push(`chosen by the Orchestrator (${useFlag(cand.model.agent, chosen.model)}): risk thresholds and requirements were not applied`);
+      reasons.push(`chosen by the Orchestrator (${useFlag(cand.model.agent, chosen.model)}): requirements were not applied`);
       if (note) reasons.push(note);
     }
     reasons.push(effortText(effort, cand));
@@ -377,12 +367,12 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
       const partial = cand.quota?.buckets.some((b) => b.reported !== null) ?? false;
       warnings.push(`usage of ${cand.model.agent} is unknown: ${cand.usageNote ?? 'not reported'}; routed without a ${partial ? 'complete ' : ''}quota check`);
     }
-    if (how === 'automatic') reasons.push(selectionText(cand, eligible, config));
+    if (how === 'automatic') reasons.push(selectionText(cand, eligible));
     const next = others.find((c) => AUTOMATIC.includes(standing(c)));
     if (next) {
       const price = next.quality?.cost?.blended;
       const cost = price == null ? `${next.tier} cost tier` : `$${price.toFixed(2)}/M blended`;
-      // The score it was ranked by, which may come from another window than the one closest to a threshold.
+      // The score it was ranked by, which may come from another window than the one closest to its limit.
       const ranked = next.quota?.buckets.find((b) => b.id === next.quota!.binding);
       const score = ranked && ranked.score !== null ? `, ${displayPool(ranked.pool)} pace score ${scoreText(ranked.score)}` : '';
       reasons.push(`next best: ${next.model.agent} ${next.launch.model} (${summary(next)}${score}, ${cost})`);
@@ -454,26 +444,18 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
       const none = !pin.model && named.some((c) => c.model.agent === pin.agent) ? 'none of its models is eligible for the job' : `not available${gone ? ` (${gone.reason})` : ''}`;
       warnings.push(`${label} skipped: ${none}`);
     } else if (match.blocked) warnings.push(`${label} skipped: quota exhausted (${blockers(match, env.now)})`);
-    else {
-      const over = match.quota?.buckets.find(overPreferLimit);
-      if (!over) return finish(match, 'preferred');
-      // Automatic routing never offers a preferred variant, nor a model that is not eligible: those are held for USE.
-      if (automaticOf.has(match) || !eligible.includes(match)) held = { cand: match, over };
-      warnings.push(`${label} skipped: ${displayPool(over.pool)} would be ${percentText(over.prospective!)} used with this worker (${preferLimitText}); ${resetText(over, env.now)}`);
-    }
+    else return finish(match, 'preferred');
   }
 
   if (automatic) return finish(automatic, 'automatic');
 
   // Nothing can be routed automatically: the decision goes back to the Orchestrator.
-  const lower = rankCandidates(ineligible.filter((c) => c !== heldModel())).sort((a, b) => shortfallOf(a) - shortfallOf(b));
+  const lower = rankCandidates(ineligible).sort((a, b) => shortfallOf(a) - shortfallOf(b));
   const options = decisionOptions(eligible, lower, config.cursorAuto ? fallback : undefined);
   const reasons: string[] = [];
   if (agents.length === 0) reasons.push('no usable agent');
-  else if (held && eligible.length === 0) {
-    reasons.push(`preferred ${pin!.agent} ${pin!.model} is over the ${preferLimit}% preference limit and no other route can take the job automatically`);
-  } else if (eligible.length > 0) {
-    reasons.push(`no eligible route is below the ${config.riskThresholds.highPercent}% risk threshold: ${eligible.slice(0, 6).map((c) => `${c.model.agent} ${c.model.modelId} (${summary(c)})`).join(', ')}`);
+  else if (eligible.length > 0) {
+    reasons.push(`every eligible route has a quota at 100% reported usage: ${eligible.slice(0, 6).map((c) => `${c.model.agent} ${c.model.modelId} (${summary(c)})`).join(', ')}`);
   } else if (req.effort && named.some((c) => c.quality?.covers)) {
     const offered = named.filter((c) => c.quality?.covers).slice(0, 6).map((c) => `${c.model.agent} ${c.model.modelId} (${supportedEfforts(c.model)})`).join(', ');
     reasons.push(`no ${requested} route supports effort ${req.effort}: ${offered}`, 'choose one of these efforts, or route without --effort');
@@ -495,23 +477,12 @@ function routeOnce(req: RoutingRequest, env: Environment, config: Config, deferr
     const option = (c: Candidate, reason: string): RouteOption => ({
       agent: c.model.agent, model: c.launch.model, effort: c.launch.effort, tier: c.tier, quota: c.quota, reason, use: useFlag(c.model.agent, c.launch.model),
     });
-    const others = suitable.filter((c) => c !== heldModel());
+    const others = suitable;
     const use = others.filter((c) => !c.blocked && !AUTOMATIC.includes(standing(c))).map((c) => option(c, summary(c)));
-    if (held) {
-      // The user's preference comes first: it is what they asked for, held back only by their own limit.
-      const { cand, over } = held;
-      const short = cand.below.length > 0 ? `; does not cover the job: ${shortfallText(cand)}` : '';
-      const note = coverageNote(cand, 'preferred');
-      use.unshift({
-        ...option(cand, `preferred route, ${displayPool(over.pool)} ${percentText(over.prospective!)} prospective is at or above the ${preferLimit}% preference limit${short}`),
-        preferred: true, ...(note ? { coverageNote: note } : {}),
-      });
-    }
     const lowerOptions = lowerCandidates.filter((c) => AUTOMATIC.includes(standing(c))).slice(0, 5)
       .map((c) => ({ ...option(c, summary(c)), shortfall: shortfallText(c) }));
     if (auto && AUTOMATIC.includes(standing(auto))) lowerOptions.push({ ...option(auto, summary(auto)), shortfall: 'capability unknown: Cursor picks the model' });
     const holding = others.filter((c) => c.quota !== null && !AUTOMATIC.includes(c.quota.status)).map((c) => ({ cand: c, buckets: blockingBuckets(c) }));
-    if (held) holding.unshift({ cand: held.cand, buckets: held.cand.quota!.buckets.filter(overPreferLimit) });
     return { wait: waitOption(holding, env.now), use: use.slice(0, 5), lower: lowerOptions };
   }
 }
@@ -525,14 +496,12 @@ function shortfallText(c: Candidate): string {
   return parts.join('; ');
 }
 
-/** Buckets holding a route back from automatic routing: high risk, fully reserved or exhausted. */
-const blockingBuckets = (c: Candidate): CandidateBucket[] =>
-  c.quota!.buckets.filter((b) => b.prospectiveStatus === 'high' || b.prospectiveStatus === 'reserved' || b.prospectiveStatus === 'exhausted');
+/** Buckets holding a route back from automatic routing: only those at 100% reported usage. */
+const blockingBuckets = (c: Candidate): CandidateBucket[] => c.quota!.buckets.filter((b) => b.prospectiveStatus === 'exhausted');
 
 /**
  * WAIT: what waiting can bring, for each route held back with the buckets holding it back. A reset time is
- * named only when every bucket holding a route back reports one; otherwise no time is given. Capacity held
- * by reservations frees with a fresh usage snapshot.
+ * named only when every bucket holding a route back reports one; otherwise no time is given.
  */
 function waitOption(held: { cand: Candidate; buckets: CandidateBucket[] }[], now: number): DecisionOptions['wait'] {
   if (held.length === 0) return null;
@@ -541,11 +510,9 @@ function waitOption(held: { cand: Candidate; buckets: CandidateBucket[] }[], now
     return resets.length > 0 && resets.every((t): t is number => t !== null && t > now) ? Math.max(...resets) : undefined;
   }).filter((t): t is number => t !== undefined);
   const until = times.length > 0 ? Math.min(...times) : undefined;
-  const reservedPoints = Math.max(0, ...held.flatMap(({ buckets }) => buckets.map((b) => b.reserved)));
   const parts: string[] = [];
   if (until !== undefined) parts.push(`the earliest quota reset is in ${duration(until - now)}`);
   else parts.push('no reset time is reported for the quota holding these routes back');
-  if (reservedPoints > 0) parts.push(`up to ${pointsText(reservedPoints)} is temporarily reserved for allocated workers and frees with a fresh usage snapshot after they finish`);
   return { ...(until !== undefined ? { until } : {}), reason: parts.join('; ') };
 }
 
@@ -905,23 +872,16 @@ function blockers(c: Candidate, now: number): string {
     .map((b) => `${displayPool(b.pool)} ${percentText(b.reported!)} used, ${resetText(b, now)}`).join('; ');
 }
 
-/** Why this route: where its bucket ranks and which threshold it passed. */
-function selectionText(c: Candidate, eligible: Candidate[], config: Config): string {
+/** Why this route: where its bucket ranks by pace score. */
+function selectionText(c: Candidate, eligible: Candidate[]): string {
   const state = standing(c);
-  if (c.quota === null || c.quota.binding === null) return `selection: ${state === 'untracked' ? 'no usage window to rank by' : 'usage unknown'}; taken as no route with known quota is below the ${config.riskThresholds.highPercent}% threshold`;
+  if (c.quota === null || c.quota.binding === null) return `selection: ${state === 'untracked' ? 'no usage window to rank by' : 'usage unknown'}; taken as no route with known quota is available`;
   const ranked = [...new Set(eligible.filter((x) => x.quota?.binding).map((x) => x.quota!.binding!))];
   const binding = c.quota.buckets.find((b) => b.id === c.quota!.binding)!;
   const position = ranked.indexOf(c.quota.binding) + 1;
   // The binding bucket is described by its own status; the route's may be worse when another window is unreadable.
   const own = binding.prospectiveStatus;
-  const caution = config.riskThresholds.cautionPercent;
-  // The thresholds read every window of the route and the binding bucket only ranks it: a window close to its
-  // reset can be in the caution range and still score higher than the binding one. It is named then.
-  const others = c.quota.buckets.filter((b) => b.id !== binding.id && b.prospectiveStatus === 'caution');
-  const elsewhere = own === 'available' && others.length > 0 ? ` on ${others.map((b) => displayPool(b.pool)).join(', ')}` : '';
-  const limit = own === 'available' && others.length === 0 ? `below the ${caution}% caution threshold`
-    : own === 'caution' || others.length > 0 ? `in the caution range${elsewhere}${state === 'caution' ? ` (no route is below ${caution}%)` : ''}`
-    : `at ${statusText(own)}`;
+  const limit = `${statusText(own)} (only a quota at 100% reported usage holds a route back)`;
   const unread = c.quota.status === 'unknown' ? c.quota.buckets.filter((b) => b.prospectiveStatus === 'unknown') : [];
   const unreadText = unread.length > 0
     ? `; ${unread.length} other window${unread.length === 1 ? '' : 's'} could not be read (${unread.map((b) => displayPool(b.pool)).join(', ')}), so the route counts as unknown`

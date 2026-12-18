@@ -32,19 +32,17 @@ lists what every call reads and caches.
   window that has elapsed, minus the usage reported and reserved on it.
   Capacity that would go unused at the reset scores high; a bucket used faster
   than its clock scores below zero. In the best bucket, take the most
-  economical eligible route
-  whose prospective usage is below the risk threshold; a route over it is
+  economical eligible route; a route on a quota Orca reports 100% used is
   passed over for the next route in the same bucket, then for the next bucket.
-  The score only orders the routes; the thresholds decide what may be used. See
+  The score only orders the routes; only a 100% limit holds one back. See
   [Ranking eligible routes](tiers-and-routing.md#ranking-covering-routes).
 - **Apply a configured favorite.** A favorite for the requested tier comes
-  first while its prospective usage stays below its own limit (capped at 100%:
-  never onto a fully reserved or exhausted quota), even if it falls short on
-  capability. The decision reports when a preference or shortfall applies.
-- **Hand back what cannot be decided.** When no eligible route is below the
-  threshold, nothing is picked: the Orchestrator gets the decision, with what
-  it can do: WAIT for a reset or a fresh snapshot, USE a route at elevated
-  risk, or LOWER the requirements. Last-resort agents take the job only when
+  first unless a quota it draws on is exhausted (100% reported usage), even if
+  it falls short on capability. The decision reports when a preference or shortfall applies.
+- **Hand back what cannot be decided.** When every eligible route has a
+  quota at 100% reported usage, nothing is picked: the Orchestrator gets the
+  decision, with what it can do: WAIT for a reset, USE an offered route, or
+  LOWER the requirements. Last-resort agents take the job only when
   no other agent can, or return a decision when they cannot take it
   automatically either.
 - **Reserve, return and verify.** Under a lock, the route is decided again on
@@ -180,7 +178,7 @@ score = share of the window that has elapsed (%) - reported usage (%) - reserved
 
 The score belongs to the bucket: every route that draws on it shares it. The
 buffer of the worker being routed is not part of it; it decides which route
-goes first inside the bucket and whether a threshold is crossed.
+goes first inside the bucket.
 
 Above zero, the bucket is being used more slowly than its clock runs, and the
 difference would go unused at the reset. Below zero, it is being used faster
@@ -198,7 +196,7 @@ Carbon, twelve days before its month ends:
 | Claude Code, Sonnet 5.5 (standard) | Claude weekly | 28.6% | 30% | 0 | -1.4 | 1.5 pp | 31.5% | available |
 | Claude Code, Opus 5.5 (premium) | same | 28.6% | 30% | 0 | -1.4 | 2 pp | 32% | available |
 | Claude Code, Fable 5.2 (xpremium) | Fable weekly | 28.6% | 62% | 0 | -33.4 | 2.5 pp | 64.5% | available |
-| Cursor, Sonnet 5.5 or Gemini 4 Carbon (standard) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | caution |
+| Cursor, Sonnet 5.5 or Gemini 4 Carbon (standard) | Cursor Other Models | 60% | 84% | 0 | -24 | 1.5 pp | 85.5% | available |
 
 - **The bucket with the highest score comes first.** Codex has used little
   of a week that is mostly over: +61.4. Claude has 70% left, but of a week
@@ -207,13 +205,13 @@ Carbon, twelve days before its month ends:
 - **Inside a bucket the most economical route wins.** Sol reserves 1.5
   points, Astra 2.5: Sol goes first. A stronger model is not preferred when a
   cheaper one meets the needs.
-- **The score orders, the thresholds decide.** They apply to the prospective
-  usage, whatever the score. Below 85% is available. From 85% to below 90% is
-  caution: used only when nothing is available, with a warning. Cursor's
-  bucket is still at 84%, but one more worker takes it to 85.5%, so it comes
-  after every available route although Fable scores lower. From 90% a route
-  is never picked automatically. A score below zero holds nothing back: the
-  Claude routes stay available and are taken when Codex cannot do the job.
+- **The score orders; only a 100% limit holds back.** Cursor's bucket is at
+  84%, and one more worker takes it to 85.5%: it is still available, ranked by
+  its score after Claude's weekly and before Fable's. However close to 100%
+  reported usage and reservations come, a route stays available until Orca
+  reports a quota it draws on 100% used. A score below zero holds nothing
+  back either: the Claude routes stay available and are taken when Codex
+  cannot do the job.
 - **A window without a clock is scored on what it has left.** Before a window
   has started, Orca reports it without a reset time, or not at all. Without a
   reset time it counts as fully elapsed, so an untouched window scores +100
@@ -221,7 +219,8 @@ Carbon, twelve days before its month ends:
   counted.
 - A bucket is **exhausted**, and its routes cannot be used, only when Orca
   reports it as 100% used. A bucket that reaches 100% only through
-  reservations is *fully reserved*: nothing is used up, and it frees itself.
+  reservations is still available: reservations lower its score, so it ranks
+  last among known buckets, but they never hold it back.
 - A route with unknown usage is used only when no route with known usage can
   be routed, at low confidence and with a warning.
 
@@ -249,7 +248,7 @@ advanced → codex · gpt-6.1-sol · medium (high confidence)
   cost: standard ($4.00/M blended, maker price)
   coding 79.8 measured, agentic 75.5 measured, reasoning 88.7 measured
   effort: medium from mid effort demand (balanced policy), passed as --effort
-  selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it below the 85% caution threshold
+  selection: quota bucket codex weekly has pace score +61.43 (71.43% of the window elapsed - 10% effective usage; bucket 1 of 4 with an eligible route); most economical eligible route in it available (only a quota at 100% reported usage holds a route back)
   next best: codex gpt-6-astra (weekly 12.5% prospective, available, weekly pace score +61.43, $20.00/M blended)
   skipped: …
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
@@ -276,7 +275,7 @@ reservation. See
 
 ## What changes the answer
 
-- **Codex is at its limit.** Sol and Astra cannot be used; the next bucket is
+- **Codex reports its week 100% used.** Sol and Astra cannot be used; the next bucket is
   Claude's weekly, and its most economical route is Sonnet 5.5.
 - **The job needs more coding.** At `coding=high` (82 or more), Sol (79.8)
   is no longer eligible. Astra (83.8), on the same bucket, takes the job.
@@ -285,18 +284,18 @@ reservation. See
   first, and Sonnet 5.5, its most economical route, would win; Opus on the
   same bucket would not.
 - **Several workers are routed at once.** Each reserves its buffer, so the
-  bucket's effective usage rises with every route and later workers move to
-  the next bucket once the threshold is near. Reservations are released as
+  bucket's effective usage rises and its score falls with every route, and
+  later workers move to the next bucket once another one scores higher. Reservations are released as
   Orca's refreshes cover the finished workers.
 - **No standard-cost model qualifies.** The pick comes from a pricier cost
   tier. The route is marked `upgraded` only when the pick costs more than the
   cost tier at the step of the requested tier (`premium` for this Advanced
   job) and no eligible model exists at or below that cost tier.
-- **Every eligible route is in the caution range.** The bucket with the
-  highest pace score is used, and the pick carries a warning.
-- **Every eligible route is at 90% or more, or exhausted.** Nothing is picked.
-  The result is `decide`: wait for the reset, use a route at elevated risk
-  with `--use`, or lower the needs. Models that fall short are listed there
+- **Every eligible route is close to its limit.** The bucket with the
+  highest pace score is still used, with no warning: only 100% holds a route
+  back.
+- **Every eligible route has a quota at 100% reported usage.** Nothing is
+  picked. The result is `decide`: wait for the reset, or lower the needs. Models that fall short are listed there
   with what they lack; they are not chosen for you. See
   [Outcomes](tiers-and-routing.md#outcomes-ok-decide-none).
 - **Only Cursor `auto` is left.** Cursor would pick the model itself, so it

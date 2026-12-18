@@ -78,7 +78,6 @@ const INITIAL = '{\n  "cursorAuto": false,\n  "banModels": ["grok-9"]\n}\n';
 const CONFIGURED = {
   denyAgents: ['codex'],
   pins: { advanced: { agent: 'claude', model: 'claude-sonnet-5-5' } },
-  preferRiskLimit: 120,
   banModels: ['claude-haiku'],
 };
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -95,8 +94,9 @@ describe('setup --json', () => {
     writeFileSync(configPath(), JSON.stringify(CONFIGURED));
     expect(await main(['setup', '--json'], io, deps)).toBe(0);
     const j = JSON.parse(stdout.join('\n'));
-    expect(Object.keys(j)).toEqual(['configPath', 'configExists', 'orcaAgents', 'config', 'defaultPreferRiskLimit', 'agents', 'tiers', 'families']);
-    expect(j).toMatchObject({ configPath: configPath(), configExists: true, defaultPreferRiskLimit: 90 });
+    expect(Object.keys(j)).toEqual(['configPath', 'configExists', 'orcaAgents', 'config', 'agents', 'tiers', 'families']);
+    expect(j).toMatchObject({ configPath: configPath(), configExists: true });
+    expect(j.config).not.toHaveProperty('preferRiskLimit');
     expect(j.orcaAgents).toEqual({ known: true, disabled: ['cursor'], source: '/fake/orca/profile-state.db' });
     expect(j.config).toEqual({ allowAgents: null, ...CONFIGURED });
 
@@ -247,7 +247,8 @@ describe('setup wizard', () => {
     expect(screen).toMatch(/^ {2}#\s+agent\s+installed\s+enabled in Orca\s+Orca usage\s+models$/m);
     expect(screen).toMatch(/^ {2}3\s+cursor\s+yes\s+no\s+ok\s+\d+$/m);
     expect(screen).toMatch(/Use which agents\? Numbers or names, separated by commas \[claude, codex\]: /);
-    expect(screen).toMatch(/stays below 90% \(the default\) on every quota it draws on/);
+    expect(screen).toMatch(/A favorite is used for its tier unless a quota it draws on is at 100% reported usage/);
+    expect(screen).not.toMatch(/what percent/);
     expect(screen).toMatch(/Set favorites\? \[y\/N\]: /);
     expect(screen).toMatch(/^ {2}\d+\s+claude-haiku\s+claude-haiku-5-5, /m);
     expect(screen).toMatch(/^Agents used: claude, codex$/m);
@@ -264,26 +265,25 @@ describe('setup wizard', () => {
 
   it('writes the answers exactly as the agents, prefer and ban commands do, keeping other keys', async () => {
     writeFileSync(configPath(), INITIAL);
-    // Daily and Advanced both offer Sonnet now; keep Daily empty and choose Advanced option 1, limit 120%; bans: family 2 (claude-haiku) and grok-9; save.
-    const { code, screen } = await wizard(['1', 'y', '', '', '1', '', '120%', '2, grok-9', 'y']);
+    // Daily and Advanced both offer Sonnet now; keep Daily empty and choose Advanced option 1; bans: family 2 (claude-haiku) and grok-9; save.
+    const { code, screen } = await wizard(['1', 'y', '', '', '1', '', '2, grok-9', 'y']);
     expect(code).toBe(0);
     expect(screen).toMatch(/^Advanced: now claude · claude-sonnet-5-5 · medium; favorite: none$/m);
     expect(screen).toMatch(/^ {2}1\s+claude claude-sonnet-5-5\s+52% used with one more worker$/m);
-    expect(screen).toMatch(/^Favorites: Advanced claude claude-sonnet-5-5; used while their usage stays below 120%$/m);
+    expect(screen).toMatch(/^Favorites: Advanced claude claude-sonnet-5-5; used unless a quota they draw on is at 100%$/m);
     expect(screen).toMatch(/^Never used: claude-haiku, grok-9$/m);
     // Haiku is banned and Codex is off; the next cost tier is Daily Sonnet 5.5.
     expect(screen).toMatch(/^ {2}light\s+claude · claude-sonnet-5-5 · low \(upgraded to standard\)$/m);
     const fromWizard = config();
     expect(fromWizard).toEqual({
       cursorAuto: false, banModels: ['claude-haiku', 'grok-9'], denyAgents: ['codex'],
-      pins: { advanced: { agent: 'claude', model: 'claude-sonnet-5-5' } }, preferRiskLimit: 120,
+      pins: { advanced: { agent: 'claude', model: 'claude-sonnet-5-5' } },
     });
 
     process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-setup-'));
     writeFileSync(configPath(), INITIAL);
     await main(['agents', 'disable', 'codex'], io, deps);
     await main(['prefer', 'advanced', 'claude', 'claude-sonnet-5-5'], io, deps);
-    await main(['prefer', '--risk-limit', '120'], io, deps);
     await main(['unban', 'grok-9'], io, deps);
     await main(['ban', 'claude-haiku', 'grok-9'], io, deps);
     expect(config()).toEqual(fromWizard);
@@ -292,14 +292,13 @@ describe('setup wizard', () => {
   it('starts from the current config and writes nothing when every answer is kept', async () => {
     const text = JSON.stringify(CONFIGURED, null, 2);
     writeFileSync(configPath(), text);
-    const { code, screen } = await wizard(['', '', '', '', '', '', '', '']);
+    const { code, screen } = await wizard(['', '', '', '', '', '', '']);
     expect(code).toBe(0);
     expect(screen).toMatch(/Use which agents\? Numbers or names, separated by commas \[claude\]: /);
-    expect(screen).toMatch(/120% \(the default is 90%\)/);
     expect(screen).toMatch(/Set favorites\? \[Y\/n\]: /);
     expect(screen).toMatch(/^Advanced: now claude · claude-sonnet-5-5 · medium; favorite: claude claude-sonnet-5-5$/m);
     expect(screen).toMatch(/Favorite for Advanced\? Number, 0 for none \[keep\]: /);
-    expect(screen).toMatch(/would reach what percent\? \[120\]: /);
+    expect(screen).not.toMatch(/what percent/);
     expect(screen).toMatch(/"none" for no bans \[claude-haiku\]: /);
     expect(screen).toMatch(/^Nothing changed\. Config: /m);
     expect(screen).not.toMatch(/Save to/);
@@ -317,7 +316,7 @@ describe('setup wizard', () => {
     expect(screen).not.toMatch(/more than what percent/);
     expect(screen).toMatch(/"codex" is an agent, not a model family; leave it out in question 1/);
     expect(screen).toMatch(/Numbers go from 1 to \d+\./);
-    expect(config()).toEqual({ denyAgents: ['codex'], preferRiskLimit: 120 });
+    expect(config()).toEqual({ denyAgents: ['codex'] });
   });
 
   it('lets Enter through when no agent can be used', async () => {

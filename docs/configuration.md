@@ -113,25 +113,22 @@ the names `light` to `frontier`.
 | --- | --- | --- | --- |
 | `allowAgents` | omitted (all) | Only these agents are eligible | `agents only`; `agents disable` and `agents enable` when the key exists; `agents reset` removes it |
 | `denyAgents` | `[]` | These agents are never used, even if allowed | `agents disable`, `agents enable`, `agents only`, `agents reset` |
-| `pins` | `{}` | Preferred route per tier with optional `model` (including effort-variant ids such as `claude-sonnet-5-5-high`), e.g. `{ "daily": { "agent": "codex" } }`. A favorite is used while its prospective usage stays below `min(preferRiskLimit, 100)`, and never when a quota is fully reserved or exhausted | `prefer` |
-| `preferRiskLimit` | `90` | A favorite is skipped once its prospective usage (reported + reserved + its own buffer) reaches `min(preferRiskLimit, 100)` on a quota it draws on, and never takes a fully `reserved` quota. Values above `100` are accepted for compatibility but capped at `100` at route time; values above `riskThresholds.highPercent` warn on load and keep a favorite in use in the high-risk range (below 100%) | `prefer --risk-limit` |
+| `pins` | `{}` | Preferred route per tier with optional `model` (including effort-variant ids such as `claude-sonnet-5-5-high`), e.g. `{ "daily": { "agent": "codex" } }`. A favorite is used unless a quota it draws on is exhausted (100% reported usage) | `prefer` |
 | `banModels` | `[]` | Model ids or families never routed | `ban`, `unban` |
 | `lastResortAgents` | `["opencode"]` | Agents used only when no other agent can take the job (instead of waiting, never ahead of a route the Orchestrator could still use). `--agent <id>` or a preference for the tier lifts it; `[]` makes them ordinary | by hand |
 | `tierOverrides` | `{}` | Model id or family to a cost tier (`economy`, `standard`, `premium` or `xpremium`): `{ "gemma4:12b": "economy", "grok": "standard" }`. Sets the cost tier, leaving a model's own evidence bands and coverage unchanged. A model with no scores of its own and a known maker also inherits assumed scores through the override; with no known maker it stays unranked. An `auto` override is ignored with a warning | by hand |
 | `excludeNoZdr` | `false` | Exclude models marked no-ZDR (zero data retention). Relies on Cursor's `NO ZDR` labels only | by hand |
 | `cursorAuto` | `true` | List Cursor `auto` as an option when the decision comes back to the Orchestrator. It is never routed on its own | by hand |
 
-### Usage and risk
+### Usage
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `riskThresholds.cautionPercent` | `85` | Prospective usage from here on is `caution`: the route is used only when none is available below it, with a warning |
-| `riskThresholds.highPercent` | `90` | Prospective usage from here on is `high`: the route is never picked automatically, and the decision goes back to the Orchestrator. Must not be below `cautionPercent`; both are 0 to 100 |
 | `usageStaleMinutes` | `30` | A usage snapshot older than this caps confidence at medium; beyond 4x this the usage is unknown and confidence low |
 
 Prospective usage is `reported + reserved + this worker's buffer` per quota
-bucket; see [Risk thresholds](tiers-and-routing.md#risk-thresholds). Actual
-exhaustion is always 100% reported usage.
+bucket. It ranks routes but never holds one back: only a quota at 100%
+reported usage does; see [Quota status](tiers-and-routing.md#quota-status).
 
 ### Reservations {#reservations}
 
@@ -178,7 +175,9 @@ it; an override can say so:
 ::: info Removed keys
 `thresholds`, `usageRiskLimit`, `handoutMinutes` and `handoutPercent`
 belonged to the usage projection and the flat hand-out buffer. They are ignored
-with a warning; `riskThresholds` and `reservations` take their place.
+with a warning; `reservations` takes their place. `riskThresholds` and
+`preferRiskLimit` are ignored with a warning too: only a quota at 100%
+reported usage holds a route back.
 :::
 
 ### Effort
@@ -265,7 +264,6 @@ A hand-written config (illustrative):
 {
   "denyAgents": ["grok"],
   "pins": { "daily": { "agent": "codex" } },
-  "preferRiskLimit": 95,
   "banModels": ["claude-haiku"],
   "tierOverrides": { "gemma4:12b": "economy" },
   "effortPolicy": "quality"
@@ -275,8 +273,8 @@ A hand-written config (illustrative):
 This config:
 
 - excludes Grok Build and all Haiku models;
-- prefers Codex for everyday jobs while its usage, with reserved workers and
-  one more, stays below 95% on every quota it draws on;
+- prefers Codex for everyday jobs unless a quota it draws on is at 100%
+  reported usage;
 - treats a local Gemma model as economy cost;
 - gives high as well as top demand `xhigh`.
 
@@ -298,7 +296,7 @@ preference with `prefer <tier> <agent> [model]`, listing or adding bans with
 `ban`, and removing bans with `unban` also gather it, to check or display
 entries against discovered models. `tiers`, `ranking` and `refresh` do not read
 usage. Agent selection edits, the bare `prefer` listing, `prefer clear`,
-`prefer --risk-limit`, `rejected` and the installer commands do not gather it.
+`rejected` and the installer commands do not gather it.
 
 Metadata and model listings are read when the placement table is built (see
 `placementsTtlHours`).

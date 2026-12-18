@@ -236,8 +236,8 @@ interface RouteOptions {
   /** The job's effort demand; the effort follows it through `effortPolicy`. */
   demand?: Demand;
   /**
-   * The Orchestrator's explicit choice of one route (USE after a `decide`): taken despite risk thresholds and
-   * capability or effort shortfalls, never when a quota it draws on is actually exhausted.
+   * The Orchestrator's explicit choice of one route (USE after a `decide`): taken despite capability or effort
+   * shortfalls, never when a quota it draws on is actually exhausted.
    */
   use?: { agent: AgentId; model: string };
 }
@@ -290,17 +290,15 @@ export interface RouteOption {
   /** The flag that makes this choice on the same route call: `--use <agent>/<model>`. */
   use: string;
   lastResort?: true;
-  /** The tier's preferred route, held back only by preferRiskLimit. */
-  preferred?: true;
   /** Set when benchmark data is missing on a needed axis, so task coverage could not be verified. */
   coverageNote?: string;
 }
 
-/** What the Orchestrator can do when no suitable route is below the automatic-routing threshold. */
+/** What the Orchestrator can do when no suitable route can be taken automatically. */
 export interface DecisionOptions {
   /** WAIT: for a quota reset or a fresh usage snapshot. `until` is absent when no reset time is known. */
   wait: { until?: number; reason: string } | null;
-  /** USE: suitable routes above the threshold whose quota is not actually exhausted. */
+  /** USE: routes the Orchestrator may take by choice, such as a last-resort agent; never one whose quota is exhausted. */
   use: RouteOption[];
   /** LOWER: routes that would take the job with lower capability or effort requirements. */
   lower: (RouteOption & { shortfall: string })[];
@@ -365,14 +363,6 @@ export interface Config {
   denyAgents: AgentId[];
   /** The user's preferred route per tier; without a model, the agent's best model in the tier. */
   pins: Partial<Record<Tier, Preference>>;
-  /** A preferred route is used while its prospective usage stays below this percentage on every quota it draws on. */
-  preferRiskLimit: number;
-  /**
-   * Risk thresholds on prospective usage (reported + reserved + this worker's buffer), per quota bucket.
-   * Below `cautionPercent`: available. From it to below `highPercent`: caution, used only when no available
-   * route exists. From `highPercent`: high risk, never routed automatically.
-   */
-  riskThresholds: { cautionPercent: number; highPercent: number };
   /** Temporary per-quota reservations for allocated workers. */
   reservations: ReservationConfig;
   /** Model ids or families the user never wants routed. */

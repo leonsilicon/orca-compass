@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Only a 100% limit holds a route back.** A quota is `exhausted` when Orca
+  reports it 100% used and `available` otherwise, however close reported usage
+  and reservations come; the `caution` (85%), `high` (90%) and fully
+  `reserved` statuses are gone. Reservations still count toward the pace
+  score, so they rank routes, but never block one. A favorite is taken unless
+  a quota it draws on is exhausted, and `decide` comes only when every eligible
+  route has an exhausted quota (or only lower-requirement routes remain).
+  `riskThresholds`, `preferRiskLimit` and `prefer --risk-limit` are removed: a
+  config that still has either key loads with a warning, `status --json` no
+  longer reports `riskThresholds`, and `setup --json` no longer reports
+  `preferRiskLimit` or `defaultPreferRiskLimit`. The first line of a `decide`
+  names only the options offered, such as `daily → your decision: WAIT (2d)
+  or LOWER`.
 - **ZCode is an agent.** `zcode` is routed on the one model its own config
   selects (GLM 5.4 when the config names none) and launched with `--agent zcode`
   alone, since ZCode takes no `--model` or `--effort`. Its usage comes from

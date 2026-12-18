@@ -25,7 +25,7 @@ New here? Start with [Getting started](getting-started.md): install with
 | [Commands](commands.md) | Every CLI command, flag, exit code and JSON field |
 | [Configuration](configuration.md) | Config and cache paths, every key with its default, data sources, privacy |
 | [Troubleshooting](troubleshooting.md) | Install failures, agents not used, unknown usage, `decide`/`none`, refused models, stale metadata, config errors |
-| [Tiers and routing](tiers-and-routing.md) | The four cost tiers, how a model gets its cost tier, the capability score, quota-first ranking, reservations, risk thresholds, preferences, bans |
+| [Tiers and routing](tiers-and-routing.md) | The four cost tiers, how a model gets its cost tier, the capability score, quota-first ranking, reservations, quota status, preferences, bans |
 | [Effort](effort.md) | Effort demand, effort policies, snapping, how effort reaches each agent |
 | [Models and agents](models-and-agents.md) | The agents OrcaCompass routes to, their model sources, and how to inspect available models |
 | [Orca agents](orca-agents.md) | Every agent id Orca can launch and what OrcaCompass does with each one |
@@ -52,8 +52,8 @@ To build, test or change OrcaCompass itself, see
 | **Usage pool** | A rate-limit window Orca reports for an agent: `session`, `weekly`, `monthly`, `fableWeekly`, or a named bucket |
 | **Quota bucket** | One limit enforced on its own: a provider, an account and a usage window. Routes are ranked by the pace score of their most restrictive bucket (window time elapsed minus reported and reserved usage) |
 | **Reservation** | The percentage points a routed worker holds on each bucket it draws on, until Orca's usage covers it. Rebuilt from the worker records on every refresh, never accumulated |
-| **Effective / prospective usage** | Reported usage plus reservations; plus this worker's own buffer. The risk thresholds apply to the prospective usage |
-| **Preference (pin)** | Your favorite route for a tier; used while its prospective usage stays below `preferRiskLimit` |
+| **Effective / prospective usage** | Reported usage plus reservations; plus this worker's own buffer. They rank routes; only reported usage at 100% holds a route back |
+| **Preference (pin)** | Your favorite route for a tier; used unless a quota it draws on is at 100% reported usage |
 | **Ban** | A model id or catalog family that is never routed |
 | **Rejection** | A model an agent refused at launch (found by `verify`); skipped for `rejectionTtlHours` (1 hour by default), or until you ask to unblock it |
 | **Last-resort agent** | An agent used only when nothing else can take the job (OpenCode by default) |

@@ -203,7 +203,7 @@ on the day it appears.
    down for falling short, and neither the needs nor the effort are lowered to
    make a route fit.
 4. **Quota.** Each eligible route gets the reported, reserved, effective and
-   prospective usage of every [quota bucket](#quota-reservations-and-risk) it
+   prospective usage of every [quota bucket](#quota-reservations) it
    draws on.
 5. **Explicit choice.** With `--use <agent>/<model>` that route is taken as it
    is, unless a quota it draws on is exhausted.
@@ -211,8 +211,8 @@ on the day it appears.
    [Preferences](#preferences-pins)).
 7. **Pick.** The first route in [rank order](#ranking-covering-routes) that may
    be routed automatically.
-8. **Decide or none.** When no eligible route is below the risk threshold, the
-   decision goes back to the Orchestrator: `decide`, with what it can do under
+8. **Decide or none.** When every eligible route has a quota at 100% reported
+   usage, the decision goes back to the Orchestrator: `decide`, with what it can do under
    `options` (see [Outcomes](#outcomes-ok-decide-none)). `none` when nothing
    can take the job even with lower requirements.
 
@@ -221,10 +221,10 @@ on the day it appears.
 Routing is quota first. Eligible routes from all cost tiers and agents are
 ordered by:
 
-1. **Standing.** Routes whose prospective usage is *available* on every bucket,
-   then *caution*, then routes whose usage is unknown, then routes without a
-   usage window (pay per use, local). Routes at high risk, fully reserved or
-   exhausted come last and are never picked automatically.
+1. **Standing.** Routes whose usage is *available* on every bucket, then
+   routes whose usage is unknown, then routes without a usage window (pay per
+   use, local). Routes with an *exhausted* bucket (100% reported usage) come
+   last and are never picked automatically.
 2. **Pace score.** The quota bucket with the highest
    [pace score](#pace-score) comes first: the share of its window that has
    elapsed minus the usage reported and reserved on it. A route that draws on
@@ -238,18 +238,19 @@ ordered by:
    score, a regular model before a fast variant, the newer release, then
    agent and model id, so equal inputs always give the same route.
 
-A route whose own buffer would take a bucket over the threshold is passed over
-for the next route in the same bucket before the next bucket is tried: a
-worker on an xpremium-cost model reserving 2.5 points may cross 85% where one
-on a standard-cost model reserving 1.5 does not.
+A route with an exhausted bucket is passed over for the next route in the same
+bucket before the next bucket is tried. Reservations and this worker's own
+buffer never hold a route back, however close to 100% they take a bucket:
+they only rank it.
 
 A route that returns this pick adds a line such as `selection: quota bucket
 codex weekly has pace score +40 (60% of the window elapsed - 20% effective
 usage; bucket 2 of 3 with an eligible route); most economical eligible route
-in it below the 85% caution threshold` to its reasons, and `next best` names
+in it available (only a quota at 100% reported usage holds a route back)` to
+its reasons, and `next best` names
 the runner-up.
 
-## Quota buckets, reservations and risk {#quota-reservations-and-risk}
+## Quota buckets and reservations {#quota-reservations}
 
 OrcaCompass does not forecast how much quota you will use. It routes on what
 Orca reports now, on what is reserved now, and on how much of each window has
@@ -304,8 +305,8 @@ score   = elapsed - reported - reserved
 `reserved` is the sum of the buffers of the workers already routed and not yet
 released. The score belongs to the bucket, so every route that draws on it
 shares it. The buffer of the worker being routed is not part of it: that
-buffer decides which route goes first inside the bucket, and it counts for the
-[risk thresholds](#risk-thresholds).
+buffer decides which route goes first inside the bucket. Neither holds a route
+back: only [100% reported usage](#quota-status) does.
 
 | Score | Meaning |
 | --- | --- |
@@ -327,9 +328,9 @@ The week is taken first, then the session, then the month.
   never a ratio such as "on pace for 300%", which early in a window turns a
   few percent of usage into a very large number.
 - **It orders routes and holds nothing back.** A negative score does not make
-  a bucket caution, high risk or exhausted, and a high score does not lift a
-  bucket over a threshold: 92% used in a window that is 95% over scores +3 and
-  is still high risk. [Risk thresholds](#risk-thresholds) read the usage alone.
+  a bucket exhausted, and a high score does not lift an exhausted one: 100%
+  used in a window that is 99% over is still exhausted. The
+  [quota status](#quota-status) reads the reported usage alone.
 - **The clock is read at the snapshot,** like the usage, so time passing since
   Orca's last reading does not make an old number look better.
 - **A window without a clock is scored on the capacity it has left.** When
@@ -457,19 +458,20 @@ kept as `reservations.json.corrupt` and replaced by a fresh one, in which the
 workers Orca reports live are reconstructed as `running` records; `route`
 and `status` say so in a warning.
 
-### Risk thresholds {#risk-thresholds}
+### Quota status {#quota-status}
 
-| Prospective usage | Status | Routing |
+Only a 100% limit counts. The status reads the usage Orca reports, never
+reservations or this worker's buffer:
+
+| Reported usage | Status | Routing |
 | --- | --- | --- |
-| Below `cautionPercent` (85) | `available` | Normal routing |
-| From it to below `highPercent` (90) | `caution` | Used only when no route is available, with a warning |
-| From `highPercent` to below 100 | `high` | Not routed automatically |
-| 100, reported usage below 100 | `reserved` | Fully reserved: unavailable until reservations are released, usable with `--use` |
-| Reported usage 100 | `exhausted` | Cannot be used |
+| Below 100 | `available` | Normal routing, however close to 100% reported usage and reservations come |
+| 100 | `exhausted` | Cannot be used |
 | No valid number | `unknown` | Ranked after known usage; routed with low confidence and a warning |
 
-The thresholds apply to the prospective usage, so a bucket at 84% is still
-available as it stands and already caution for a worker reserving 1.5 points.
+A bucket at 99% reported usage with reservations that take it past 100% is
+still available: the reservations lower its pace score, so other buckets with
+more to spare go first, but they never hold it back.
 
 ## Preferences (pins) {#preferences-pins}
 
@@ -502,33 +504,16 @@ model. It applies when the route's **requested tier** is that tier.
    conflicts with `--effort` or falls below `--demand`, the preference is
    skipped with a warning and the model can still route automatically at the
    planned effort.
-3. It is used while its prospective usage stays below `min(preferRiskLimit, 100)`
-   (90 by default) on every bucket it draws on, and never when a quota is
-   `exhausted` or fully `reserved`. `config.json` still accepts
-   `preferRiskLimit` values above 100 for compatibility, but automatic
-   allocation never crosses 100% onto a fully reserved quota—instead it skips
-   with `(limit 100%: preferRiskLimit <N>% never takes a fully reserved quota)`
-   and hands back `WAIT`/`USE` if nothing else can take the job automatically.
-   Unknown usage does not count as over the limit.
+3. It is used unless a quota it draws on is `exhausted` (100% reported
+   usage), however close to 100% its usage with reservations comes. Unknown
+   usage does not hold it back.
 4. Otherwise it is skipped with a warning and routing goes on without it:
 
 ```text
-preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this worker (limit 90%); resets in 2d
+preferred codex gpt-6.1-terra skipped: quota exhausted (weekly 100% used, resets in 2d)
 ```
 
-When the skipped preference is a route that automatic routing never offers
-(an unranked model, an older release kept only for the preference, or a
-preferred effort variant) and no route can be taken automatically, the
-decision comes back as `decide`: the preference is the first `options.use`
-entry (`preferred: true`, with `coverageNote` when its coverage is unknown),
-and `options.wait` names the reset of the buckets at or above the limit. It is
-never offered under `options.lower`. An exhausted preference, or one that
-cannot apply the effort, is not offered.
-
-`preferRiskLimit` is set with `orcacompass prefer --risk-limit <percent>`.
-Raising it above `riskThresholds.highPercent` warns when the config loads and
-keeps a favorite in use in the high-risk range (below 100%); the route then
-carries the warning for that bucket.
+An exhausted preference is never offered under `options`.
 
 ## Last-resort agents {#last-resort-agents}
 
@@ -537,15 +522,12 @@ local models take this machine) are left out of the first pass. They take the
 job, with a warning that says how it is paid for, only when no other agent can:
 nothing else is eligible, or every eligible route is exhausted. When no other
 agent can take the job and the last-resort agent cannot take it automatically
-either (for example, it is at high risk or only lower-requirement routes
-exist), `route` returns `status: "decide"` (instead of `none`) with
+either (for example, its quota is exhausted or only lower-requirement
+routes exist), `route` returns `status: "decide"` (instead of `none`) with
 `lastResort: true` on the last-resort options under `options.use` /
 `options.lower` and warning
 `<agent> is a last-resort agent (lastResortAgents), offered as nothing else can take the job`.
-When another route could still be used at elevated risk, the decision goes
-back to the Orchestrator with a safe last-resort route appended to
-`options.use` (`lastResort: true`) and listed as a `USE:` line in text
-`reasons`. `--agent`, `--use` or a preference for the requested tier makes
+`--agent`, `--use` or a preference for the requested tier makes
 such an agent an ordinary one for that route.
 
 ## Cursor auto {#cursor-auto-fallback}
@@ -588,16 +570,16 @@ Usage is never replaced by 0%.
 | `status: "ok"` | A route was picked and its quota reserved (`reservation`) |
 | `upgraded: true` | The pick's cost tier is above the one at the step of the requested tier because no eligible route exists at or below it. For a `light` job served at `standard` cost the reasons say `upgraded from light: no model in the economy cost tier covers the job`, and the warning `no model in the economy cost tier covers the job; using standard` |
 | `downgraded: true` | The pick falls short of the job's needs. This happens only for a route chosen explicitly: `--use`, or a preferred model. Effort is not raised to make up for it |
-| `status: "decide"` | No eligible route is below the risk threshold, or only routes with lower requirements exist. Nothing was picked; `options` lists what the Orchestrator can do |
+| `status: "decide"` | Every eligible route has a quota at 100% reported usage, or only routes with lower requirements exist. Nothing was picked; `options` lists what the Orchestrator can do |
 | `status: "none"` | Nothing can take the job |
 
 With `decide`, `options` holds:
 
 - **`wait`**: waiting can help. `until` is the earliest reset that frees an
   eligible route, present only when every bucket holding that route back
-  reports a reset time; no time is made up otherwise. `reason` also says when
-  capacity is only held by reservations, which a fresh snapshot releases.
-- **`use`**: eligible routes above the threshold whose quota is not exhausted.
+  reports a reset time; no time is made up otherwise.
+- **`use`**: routes the Orchestrator may take by choice, such as a
+  last-resort agent (`lastResort: true`); never one whose quota is exhausted.
   Each carries the flag that takes it, for example
   `--use claude/claude-opus-5-5`.
 - **`lower`**: routes that would take the job with lower requirements, nearest

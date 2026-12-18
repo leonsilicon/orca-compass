@@ -16,8 +16,6 @@
   "usageStaleMinutes": 30,
   "excludeNoZdr": false,
   "cursorAuto": true,
-  "preferRiskLimit": 90,
-  "riskThresholds": { "cautionPercent": 85, "highPercent": 90 },
   "reservations": {
     "buffers": {
       "minimal": { "low": 0.5, "medium": 0.5, "high": 0.75, "xhigh": 1 },

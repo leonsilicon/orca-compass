@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import {
-  applyAgentChoice, DEFAULT_CONFIG, isChosen, parsePercent, setAgentChoice, setBans, setPin, setPreferRiskLimit, updateConfigFile, type AgentChoice,
+  applyAgentChoice, isChosen, setAgentChoice, setBans, setPin, updateConfigFile, type AgentChoice,
 } from './config.js';
 import { agentNotFamily, agentSkipReason, banMatches, enabledInOrca, isPreferredRoute, launchIds, route } from './routing/router.js';
 import type { CandidateQuota } from './routing/quota.js';
@@ -140,10 +140,8 @@ export function setupInfo(env: Environment, config: Config) {
       allowAgents: config.allowAgents ?? null,
       denyAgents: config.denyAgents,
       pins: config.pins,
-      preferRiskLimit: config.preferRiskLimit,
       banModels: config.banModels,
     },
-    defaultPreferRiskLimit: DEFAULT_CONFIG.preferRiskLimit,
     agents: agentRows(env, config),
     tiers: Object.fromEntries(TIERS.map((t) => [t, tierChoice(t, env, config)])) as Record<Tier, TierChoice>,
     families: familyRows(env, config),
@@ -261,12 +259,9 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     // 2. Favorites
     say();
     say('2/4  Favorite routes (optional)');
-    const limitNote = config.preferRiskLimit === DEFAULT_CONFIG.preferRiskLimit ? 'the default' : `the default is ${DEFAULT_CONFIG.preferRiskLimit}%`;
-    say('A favorite is used for its tier while its usage, counting reserved workers and one more,');
-    say(`stays below ${config.preferRiskLimit}% (${limitNote}) on every quota it draws on. At or above it, routing goes on`);
+    say('A favorite is used for its tier unless a quota it draws on is at 100% reported usage; then routing goes on');
     say('without the favorite. Without a favorite, the quota with the most capacity to spare for its time left decides.');
     const pins: Partial<Record<Tier, Preference>> = { ...config.pins };
-    let riskLimit = config.preferRiskLimit;
     if (await yesNo('Set favorites?', Object.keys(config.pins).length > 0)) {
       for (const tier of TIERS) {
         const t = tierChoice(tier, env, working);
@@ -293,17 +288,6 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
             break;
           }
           say(`  Answer a number from 0 to ${t.options.length}.`);
-        }
-      }
-      if (Object.keys(pins).length > 0) {
-        for (;;) {
-          const a = await ask(`Skip a favorite when its usage would reach what percent? [${riskLimit}]: `);
-          const n = a === '' ? riskLimit : parsePercent(a);
-          if (n !== undefined) {
-            riskLimit = n;
-            break;
-          }
-          say('  Answer a number of percent, such as 100.');
         }
       }
     }
@@ -346,7 +330,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     }
 
     // 4. Summary
-    const next: Config = { ...working, pins, preferRiskLimit: riskLimit, banModels: bans };
+    const next: Config = { ...working, pins, banModels: bans };
     say();
     say('4/4  Summary');
     const verdicts = env.discoveries.map((d) => ({ agent: d.agent, reason: agentSkipReason(d, env, next) }));
@@ -356,7 +340,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     if (unused.length > 0) say(`Not used: ${unused.map((v) => `${v.agent} (${v.reason!.split(': ')[0]})`).join(', ')}`);
     const favs = TIERS.filter((t) => pins[t]).map((t) => `${TIER_NAMES[t]} ${prefLabel(pins[t])}`);
     say(favs.length > 0
-      ? `Favorites: ${favs.join('; ')}; used while their usage stays below ${riskLimit}%`
+      ? `Favorites: ${favs.join('; ')}; used unless a quota they draw on is at 100%`
       : 'Favorites: none; every tier takes the route with the most capacity to spare');
     say(`Never used: ${bans.join(', ') || 'nothing'}`);
     say('Example routes:');
@@ -373,7 +357,7 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
 
     const changedTiers = TIERS.filter((t) => !samePin(pins[t], config.pins[t]));
     const agentsChanged = !sameList(choice.allowAgents, config.allowAgents) || !sameList(choice.denyAgents, config.denyAgents);
-    const changed = agentsChanged || changedTiers.length > 0 || riskLimit !== config.preferRiskLimit || !sameList(bans, config.banModels);
+    const changed = agentsChanged || changedTiers.length > 0 || !sameList(bans, config.banModels);
     say();
     if (!changed && exists) {
       say(`Nothing changed. Config: ${path}`);
@@ -386,7 +370,6 @@ export async function setupWizard(term: Terminal, env: Environment, config: Conf
     updateConfigFile((raw) => {
       if (agentsChanged) setAgentChoice(raw, choice);
       for (const t of changedTiers) setPin(raw, t, pins[t]);
-      if (riskLimit !== config.preferRiskLimit) setPreferRiskLimit(raw, riskLimit);
       if (!sameList(bans, config.banModels)) setBans(raw, bans);
     }, path);
     say(`Saved ${path}`);

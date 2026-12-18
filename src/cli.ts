@@ -19,7 +19,7 @@ import { parseNeeds } from './routing/needs.js';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  applyAgentChoice, ConfigError, isChosen, loadConfig, parsePercent, setBans, setPin, setPreferRiskLimit, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
+  applyAgentChoice, ConfigError, isChosen, loadConfig, setBans, setPin, setUpdateMode, updateConfigFile, writeAgentChoice, type AgentAction,
 } from './config.js';
 import { parseDemand, parseEffort } from './routing/effort.js';
 import { activeRejections, splitRejections, unblockCommand, type RejectionFilter } from './routing/rejection.js';
@@ -110,7 +110,6 @@ commands:
   prefer [--json]                      preferred route per tier
   prefer <tier> <agent> [model] [--json]
   prefer clear <tier>|--all [--json]
-  prefer --risk-limit <percent> [--json]
   ban [<model-or-family>...] [--json]  never route these models
   unban <model-or-family>... [--json]
   refresh [--json]                     refetch metadata and rebuild the placement table
@@ -343,8 +342,16 @@ function decisionText(d: Decision, now: number): string[] {
     const { agent, model, effort } = d.route;
     head = `${d.requestedTier} → ${agent} · ${model}${effort ? ` · ${effort}` : ''} (${d.confidence} confidence)`;
   } else if (d.status === 'decide') {
-    const until = d.options?.wait?.until;
-    head = `${d.requestedTier} → your decision: WAIT${until !== undefined ? ` (${duration(until - now)})` : ''}, USE or LOWER`;
+    // Only the options offered: USE and LOWER are often empty now that only an exhausted quota holds a route back.
+    const o = d.options;
+    const until = o?.wait?.until;
+    const offered = [
+      ...(o?.wait ? [`WAIT${until !== undefined ? ` (${duration(until - now)})` : ''}`] : []),
+      ...(o?.use.length ? ['USE'] : []),
+      ...(o?.lower.length ? ['LOWER'] : []),
+    ];
+    const choices = offered.length > 1 ? `${offered.slice(0, -1).join(', ')} or ${offered.at(-1)}` : offered[0] ?? 'nothing offered';
+    head = `${d.requestedTier} → your decision: ${choices}`;
   } else {
     head = `${d.requestedTier} → no route`;
   }
@@ -690,7 +697,6 @@ function buildStatus(gathered: Gathered, config: Config) {
 
   return {
     now: env.now,
-    riskThresholds: config.riskThresholds,
     // Every reservation record, with the percentage points it holds on each window right now (see `reservationBuckets`).
     reservations: gathered.reservations.map((r) => ({
       ...r,
@@ -770,8 +776,7 @@ function statusText(s: Status, sources: SnapshotSource[]): string[] {
         ...(use ? [use] : []),
         ...(t.options.lower.length ? [`lower the requirements (${t.options.lower.length} route${t.options.lower.length === 1 ? '' : 's'})`] : []),
       ];
-      // A route held only by the preference limit, or a last resort, is not above the risk threshold.
-      const why = t.options.use.every(aboveRiskThreshold) ? 'nothing below the risk threshold' : 'nothing is routed automatically';
+      const why = 'nothing is routed automatically';
       lines.push(`  ${label}  ${why}; your decision: ${parts.join(', ')}`);
     } else {
       lines.push(`  ${label}  no candidates`);
@@ -802,26 +807,14 @@ function statusText(s: Status, sources: SnapshotSource[]): string[] {
 
 type UseOption = NonNullable<Decision['options']>['use'][number];
 
-/** Whether a USE option is one because its quota is in the high-risk range or fully reserved. */
-const aboveRiskThreshold = (u: UseOption): boolean => u.quota?.status === 'high' || u.quota?.status === 'reserved';
-
-/**
- * The USE part of a tier's decision line, saying why each route is the Orchestrator's call: above the risk
- * threshold, the preferred route held only by `preferRiskLimit` (below that threshold), or a last-resort agent.
- */
+/** The USE part of a tier's decision line, saying why each route is the Orchestrator's call: a last-resort agent or not. */
 function useText(use: UseOption[]): string | undefined {
   if (use.length === 0) return undefined;
   const routes = `${use.length} route${use.length === 1 ? '' : 's'}`;
-  const above = use.filter(aboveRiskThreshold).length;
-  if (above === use.length) return `use ${routes} above the risk threshold`;
-  const rest = use.filter((u) => !aboveRiskThreshold(u));
-  const preferred = rest.filter((u) => u.preferred).length;
-  const lastResort = rest.filter((u) => !u.preferred && u.lastResort).length;
+  const lastResort = use.filter((u) => u.lastResort).length;
   const kinds: [count: number, what: string][] = [
-    [above, 'above the risk threshold'],
-    [preferred, 'held only by preferRiskLimit'],
     [lastResort, 'last resort'],
-    [rest.length - preferred - lastResort, 'not routed automatically'],
+    [use.length - lastResort, 'not routed automatically'],
   ];
   const named = kinds.filter(([count]) => count > 0).map(([count, what]) => (use.length === 1 ? what : `${count} ${what}`));
   return `use ${routes} (${named.join(', ')})`;
@@ -959,29 +952,18 @@ function tierOf(raw: string): Tier {
 }
 
 async function preferCommand(args: string[], io: IO, deps: MainDeps): Promise<number> {
-  const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' }, all: { type: 'boolean' }, 'risk-limit': { type: 'string' } });
+  const { values, positionals } = parsePositionals(args, { json: { type: 'boolean' }, all: { type: 'boolean' } });
   const json = values.json === true;
   const show = (config: Config) => {
     if (json) {
-      io.out(JSON.stringify({ configPath: configPath(), preferRiskLimit: config.preferRiskLimit, pins: config.pins }, null, 2));
+      io.out(JSON.stringify({ configPath: configPath(), pins: config.pins }, null, 2));
       return;
     }
-    const lines = [`preferred routes (used while their usage, with reserved workers and one more, stays below ${config.preferRiskLimit}%):`];
+    const lines = ['preferred routes (used unless a quota they draw on is at 100% reported usage):'];
     for (const tier of TIERS) lines.push(`  ${tier.padEnd(8)}  ${prefLabel(config.pins[tier])}`);
     io.out(lines.join('\n'));
   };
 
-  const rawLimit = values['risk-limit'];
-  if (typeof rawLimit === 'string') {
-    if (positionals.length > 0 || values.all) throw new UsageError('use "prefer --risk-limit <percent>" on its own');
-    const limit = parsePercent(rawLimit);
-    if (limit === undefined) throw new UsageError(`--risk-limit must be a non-negative percent (got "${rawLimit}")`);
-    readConfig(io);
-    updateConfigFile((raw) => setPreferRiskLimit(raw, limit));
-    if (!json) io.out(`wrote ${configPath()}`);
-    show(readConfig(io));
-    return 0;
-  }
   if (positionals.length === 0) {
     if (values.all) throw new UsageError('--all only goes with "prefer clear"');
     show(readConfig(io));

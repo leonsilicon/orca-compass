@@ -188,7 +188,7 @@ Orchestrator chooses, asking the user when the choice is theirs:
   when Orca reports a reset time.
 - **USE** has no entry here: the eligible model's quota is exhausted, which
   cannot be overridden. With the quota at 95% instead, the same model would be
-  listed under `use` and taken with its flag.
+  routed automatically and there would be no decision.
 - **LOWER:** Sonnet would take the job with a lower agentic need. Either route
   again with `agentic=mid`, or take that route as it is:
 
@@ -239,8 +239,7 @@ entries in `reasons` and `skipped`):
 ```
 
 **Next:** launch and verify. The favorite is subject to availability and usage:
-once its usage, with reserved workers and one more, reaches `preferRiskLimit`
-(90% by default), routing goes on without it. Relay any `preferred … skipped` warning rather than
+once a quota it draws on reports 100% usage, routing goes on without it. Relay any `preferred … skipped` warning rather than
 silently ignoring the preference. A family ban applies across agents that offer
 matching models. See [`prefer`](commands.md#prefer) and
 [`ban` / `unban`](commands.md#ban-unban).
@@ -415,7 +414,7 @@ percentages. Unknown usage is never read as 0% or as exhausted. Very stale
 usage and a window that reset since the snapshot are unknown as well; read the
 reason.
 
-**Illustrative caution response excerpt** (… other fields):
+**Illustrative near-limit response excerpt** (… other fields):
 
 ```json
 {
@@ -423,15 +422,17 @@ reason.
   "tier": "economy",
   "downgraded": false,
   "upgraded": false,
-  "quota": { "status": "caution", "prospective": 87.5 },
-  "warnings": ["weekly quota would be 87.5% used with this worker (caution); resets in 14h"]
+  "quota": { "status": "available", "prospective": 98.5 },
+  "warnings": []
 }
 ```
 
-**Next:** relay the warning and keep the job small: counting the workers
-already reserved and this one, the pick's quota is between 85% and 90%, and no
-eligible route was available below that. From 90% nothing is picked
-automatically and the result is `decide`; follow
+**Next:** launch as usual. Counting the workers already reserved and this one,
+the pick's quota is close to 100%, but only a quota at 100% reported usage
+holds a route back, so there is no warning; its low pace score ranked it after
+every route with more to spare. Once Orca reports the quota 100% used, nothing
+on it is picked automatically and, when no other route can take the job, the
+result is `decide`; follow
 [the decision example](#_4-when-the-decision-comes-back), where there are no
 launch arguments to use. A pick from a pricier cost tier than expected needs no
 warning: its quota had a higher pace score, and `reasons` shows its `selection` line

@@ -209,7 +209,7 @@ describe('SKILL.md', () => {
 
   it('reads fields the setup output has', async () => {
     const s = await runJson(['setup', '--json']);
-    for (const field of ['configExists', 'agents', 'tiers', 'families', 'config', 'configPath', 'defaultPreferRiskLimit']) {
+    for (const field of ['configExists', 'agents', 'tiers', 'families', 'config', 'configPath']) {
       named(field);
       expect(s, field).toHaveProperty(field);
     }
@@ -223,7 +223,10 @@ describe('SKILL.md', () => {
       named(field);
       expect(tier, field).toHaveProperty(field);
     }
-    expect((tier.options as object[])[0]).toHaveProperty('usagePercent');
+    for (const field of ['usagePercent', 'blocked']) {
+      named(field);
+      expect((tier.options as object[])[0], field).toHaveProperty(field);
+    }
   });
 
   it('reads fields the update notice has', async () => {

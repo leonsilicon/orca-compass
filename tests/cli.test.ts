@@ -310,13 +310,12 @@ describe('status', () => {
     expect(await main(['status', '--json'], io, deps)).toBe(0);
     expect(JSON.parse(out()).evidenceWarning).toBeNull();
   });
-  it('reports evidence, thresholds and reservations without legacy score metadata', async () => {
+  it('reports evidence and reservations without legacy score or threshold metadata', async () => {
     expect(await main(['status', '--json'], io, deps)).toBe(0);
     const s = JSON.parse(out());
     expect(s.evidence).toMatchObject({ source: 'snapshot', generatedAt: expect.any(String), models: expect.any(Number) });
     expect(s.reservations).toEqual([]);
-    expect(s.riskThresholds).toEqual({ cautionPercent: 85, highPercent: 90 });
-    for (const key of ['handouts', 'handoutMinutes', 'handoutPercent']) expect(s).not.toHaveProperty(key);
+    for (const key of ['handouts', 'handoutMinutes', 'handoutPercent', 'riskThresholds']) expect(s).not.toHaveProperty(key);
     for (const key of ['catalog', 'scores', 'scored', 'scoreScale']) expect(s).not.toHaveProperty(key);
     expect(s.placements).not.toHaveProperty('scoreScale');
     stdout = [];
@@ -689,12 +688,13 @@ describe('prefer', () => {
 
     stdout = [];
     expect(await main(['prefer', '--json'], io, deps)).toBe(0);
-    expect(JSON.parse(out())).toMatchObject({ preferRiskLimit: 90, pins: { daily: { agent: 'claude', model: 'claude-sonnet-5-5' }, frontier: { agent: 'codex' } } });
+    expect(JSON.parse(out())).not.toHaveProperty('preferRiskLimit');
+    expect(JSON.parse(out())).toMatchObject({ pins: { daily: { agent: 'claude', model: 'claude-sonnet-5-5' }, frontier: { agent: 'codex' } } });
     stdout = [];
     await main(['prefer'], io, deps);
     expect(out()).toMatch(/^ {2}light\s+none$/m);
     expect(out()).toMatch(/^ {2}frontier\s+codex \(its best model\)$/m);
-    expect(out()).toMatch(/^preferred routes \(used while their usage, with reserved workers and one more, stays below 90%\):$/m);
+    expect(out()).toMatch(/^preferred routes \(used unless a quota they draw on is at 100% reported usage\):$/m);
 
     await main(['prefer', 'clear', 'daily'], io, deps);
     expect(config()).toEqual({ cursorAuto: false, pins: { frontier: { agent: 'codex' } } });
@@ -702,7 +702,7 @@ describe('prefer', () => {
     expect(config()).toEqual({ cursorAuto: false });
   });
 
-  it('routes to the preference and explains a skipped one', async () => {
+  it('routes to the preference and explains one skipped at 100% usage', async () => {
     await main(['prefer', 'frontier', 'claude', 'claude-fable-5-2'], io, deps);
     stdout = [];
     await main(['route', '--tier', 'frontier', '--json'], io, deps);
@@ -715,10 +715,20 @@ describe('prefer', () => {
     expect(d).not.toHaveProperty('risk');
 
     await main(['prefer', 'advanced', 'codex', 'gpt-6.1-terra'], io, deps);
-    await main(['prefer', '--risk-limit', '20'], io, deps);
     stdout = [];
     await main(['route', '--tier', 'advanced', '--dry-run'], io, deps);
-    expect(out()).toMatch(/warning: preferred codex gpt-6\.1-terra skipped: weekly would be 21\.5% used with this worker \(limit 20%\); resets in 2d/);
+    expect(out()).toMatch(/^advanced → codex · gpt-6\.1-terra/);
+    expect(out()).not.toMatch(/skipped: .*(limit|would be)/);
+    // Only a quota at 100% reported usage skips it.
+    const full = JSON.parse(orcaFixture);
+    full.result.rateLimits.codex.weekly.usedPercent = 100;
+    const codexFull: MainDeps = { ...deps, run: fakeRunner(() => ({ code: 0, stdout: JSON.stringify(full), stderr: '' })) };
+    const pins = readFileSync(configPath(), 'utf8');
+    process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-cli-'));
+    writeFileSync(configPath(), pins);
+    stdout = [];
+    await main(['route', '--tier', 'advanced', '--dry-run'], io, codexFull);
+    expect(out()).toMatch(/warning: preferred codex gpt-6\.1-terra skipped: quota exhausted \(weekly 100% used, resets in 2d\)/);
   });
 
   it('routes a preferred unranked model cleanly in JSON and text without downgrade, shortfall warning, or skipped entry', async () => {
@@ -804,22 +814,6 @@ describe('prefer', () => {
     expect(JSON.parse(readFileSync(configPath(), 'utf8')).pins).toEqual({ light: { agent: 'grok', model: 'grok-4.7' } });
   });
 
-  it('sets the risk limit, and the default removes the key', async () => {
-    writeFileSync(configPath(), '{"cursorAuto":false}');
-    expect(await main(['prefer', '--risk-limit', '95%'], io, deps)).toBe(0);
-    expect(config()).toEqual({ cursorAuto: false, preferRiskLimit: 95 });
-    expect(out()).toMatch(/stays below 95%\):$/m);
-    stdout = [];
-    expect(await main(['prefer', '--risk-limit', '90', '--json'], io, deps)).toBe(0);
-    expect(JSON.parse(out())).toMatchObject({ preferRiskLimit: 90 });
-    expect(config()).toEqual({ cursorAuto: false });
-
-    expect(await main(['prefer', '--risk-limit', 'lots'], io, deps)).toBe(1);
-    expect(err()).toMatch(/--risk-limit must be a non-negative percent \(got "lots"\)/);
-    expect(await main(['prefer', '--risk-limit', '-5'], io, deps)).toBe(1);
-    expect(await main(['prefer', 'daily', 'claude', '--risk-limit', '90'], io, deps)).toBe(1);
-    expect(config()).toEqual({ cursorAuto: false });
-  });
 });
 
 describe('ban', () => {
@@ -1301,26 +1295,41 @@ describe('quota reservations', () => {
     expect((await weekly()).pool).toMatchObject({ reserved: 0, workers: 0, effective: 50 });
   });
 
-  it('returns the decision to the Orchestrator and takes --use as its answer (#22)', async () => {
-    const tight = JSON.parse(orcaFixture);
-    tight.result.rateLimits.claude.weekly.usedPercent = 93;
-    const tightDeps: MainDeps = { ...deps, run: fakeRunner(() => ({ code: 0, stdout: JSON.stringify(tight), stderr: '' })) };
+  it('routes a quota at 93% automatically and returns one at 100% to the Orchestrator (#22)', async () => {
+    const usedAt = (percent: number): MainDeps => {
+      const data = JSON.parse(orcaFixture);
+      data.result.rateLimits.claude.weekly.usedPercent = percent;
+      return { ...deps, run: fakeRunner(() => ({ code: 0, stdout: JSON.stringify(data), stderr: '' })) };
+    };
+    const tightDeps = usedAt(100);
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--agent', 'claude'], io, tightDeps)).toBe(0);
     const lines = out().split('\n');
-    expect(lines[0]).toBe('daily → your decision: WAIT (2d), USE or LOWER');
-    expect(lines).toContain('  USE: claude claude-sonnet-5-5 with --use claude/claude-sonnet-5-5 (weekly 94.5% prospective, high risk)');
+    // Only what is offered: no route is left for USE or LOWER.
+    expect(lines[0]).toBe('daily → your decision: WAIT (2d)');
+    expect(lines[1]).toMatch(/^ {2}every eligible route has a quota at 100% reported usage: claude claude-sonnet-5-5 \(weekly 100% prospective, exhausted\)/);
+    expect(lines.some((l) => l.startsWith('  USE: '))).toBe(false);
     expect(lines.some((l) => l.startsWith('orca orchestration worker-start'))).toBe(false);
     stdout = [];
     expect(await main(['route', '--tier', 'daily', '--agent', 'claude', '--json'], io, tightDeps)).toBe(0);
     const d = JSON.parse(out());
-    expect(d).toMatchObject({ status: 'decide', launch: null, options: { wait: { until: 1793473920000 }, lower: [] } });
+    expect(d).toMatchObject({ status: 'decide', launch: null, options: { wait: { until: 1793473920000 }, use: [], lower: [] } });
     expect(d).not.toHaveProperty('reservation');
     stdout = [];
+    // --use never takes a quota at 100%.
     expect(await main(['route', '--tier', 'daily', '--agent', 'claude', '--use', 'claude/claude-sonnet-5-5', '--json'], io, tightDeps)).toBe(0);
     const used = JSON.parse(out());
-    expect(used).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-sonnet-5-5' }, quota: { status: 'high' }, reservation: { state: 'pending' } });
-    expect(used.warnings).toContain('weekly quota would be 94.5% used with this worker (high risk); resets in 2d');
+    expect(used).toMatchObject({ status: 'decide', launch: null });
+    expect(used).not.toHaveProperty('reservation');
+    expect(used.reasons[0]).toBe('--use claude/claude-sonnet-5-5: quota exhausted (weekly 100% used, resets in 2d)');
+
+    // In a fresh ledger, 93% reported is routed automatically.
+    process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-cli-'));
+    stdout = [];
+    expect(await main(['route', '--tier', 'daily', '--agent', 'claude', '--json'], io, usedAt(93))).toBe(0);
+    const near = JSON.parse(out());
+    expect(near).toMatchObject({ status: 'ok', route: { agent: 'claude', model: 'claude-sonnet-5-5' }, quota: { status: 'available', prospective: 94.5 }, reservation: { state: 'pending' } });
+    expect(near.warnings.join('\n')).not.toMatch(/risk|threshold/);
     expect(await main(['route', '--tier', 'daily', '--use', 'claude'], io, tightDeps)).toBe(1);
     expect(err()).toContain('--use takes <agent>/<model> (got "claude")');
   });
@@ -1554,45 +1563,19 @@ describe('final audit: status and setup', () => {
     });
   });
 
-  it('does not call a route held only by preferRiskLimit one above the risk threshold', async () => {
-    // Claude only; the preferred Sonnet does not cover a Frontier job and is over the 20% preference limit at 51.75%.
-    writeFileSync(configPath(), JSON.stringify({
-      allowAgents: ['claude'], banModels: ['claude-opus', 'claude-fable'], pins: { frontier: { agent: 'claude', model: 'claude-sonnet-5-5' } }, preferRiskLimit: 20,
-    }));
-    const s = await statusJson();
-    expect(s.tiers.frontier.options.use.map((u: { model: string; preferred?: boolean; quota: { status: string } }) => [u.model, u.preferred, u.quota.status]))
-      .toEqual([['claude-sonnet-5-5', true, 'available']]);
-    const line = tierLine(await statusText(), 'frontier')!;
-    expect(line).toMatch(/^ {2}frontier {2}nothing is routed automatically; your decision: wait 2d, use 1 route \(held only by preferRiskLimit\), lower the requirements \(\d+ routes?\)$/);
-    expect(line).not.toContain('above the risk threshold');
-  });
-
-  it('still says above the risk threshold for routes that are', async () => {
-    const tight = JSON.parse(orcaFixture);
-    tight.result.rateLimits.claude.weekly.usedPercent = 93;
+  it('routes a quota at 93% automatically and hands one at 100% to the Orchestrator', async () => {
+    const usedAt = (percent: number): MainDeps => {
+      const data = JSON.parse(orcaFixture);
+      data.result.rateLimits.claude.weekly.usedPercent = percent;
+      return { ...deps, run: fakeRunner(() => ({ code: 0, stdout: JSON.stringify(data), stderr: '' })) };
+    };
     writeFileSync(configPath(), JSON.stringify({ allowAgents: ['claude'] }));
-    const claudeTight: MainDeps = { ...deps, run: fakeRunner(() => ({ code: 0, stdout: JSON.stringify(tight), stderr: '' })) };
-    expect(tierLine(await statusText(claudeTight), 'daily')).toMatch(/^ {2}daily {5}nothing below the risk threshold; your decision: wait 2d, use \d+ routes? above the risk threshold/);
-  });
-
-  it('names each kind of USE route when only some are above the risk threshold', async () => {
-    // Codex at 93% of its weekly quota: its routes are above the threshold. Claude is at 50%, and its only model
-    // left is the preferred Haiku, over the 20% preference limit: held, but nowhere near the threshold.
-    const data = JSON.parse(orcaFixture);
-    data.result.rateLimits.codex.weekly.usedPercent = 93;
-    const codexTight: MainDeps = { ...deps, run: fakeRunner(() => ({ code: 0, stdout: JSON.stringify(data), stderr: '' })) };
-    writeFileSync(configPath(), JSON.stringify({
-      allowAgents: ['claude', 'codex'], banModels: ['claude-sonnet', 'claude-opus', 'claude-fable'],
-      pins: { daily: { agent: 'claude', model: 'claude-haiku-5-5' } }, preferRiskLimit: 20,
-    }));
-    const s = await statusJson(codexTight);
-    const use: { agent: string; preferred?: boolean; quota: { status: string } }[] = s.tiers.daily.options.use;
-    expect(use[0]).toMatchObject({ agent: 'claude', model: 'claude-haiku-5-5', preferred: true, quota: { status: 'available' } });
-    const above = use.filter((u) => u.quota.status === 'high').length;
-    expect(above).toBe(use.length - 1);
-    expect(above).toBeGreaterThan(0);
-    const line = tierLine(await statusText(codexTight), 'daily')!;
-    expect(line).toMatch(/^ {2}daily {5}nothing is routed automatically; your decision: wait \d+[hd], use /);
-    expect(line).toContain(`, use ${use.length} routes (${above} above the risk threshold, 1 held only by preferRiskLimit)`);
+    expect(tierLine(await statusText(usedAt(93)), 'daily')).toMatch(/^ {2}daily {5}claude · claude-sonnet-5-5/);
+    // A fresh ledger, so the 93% reading stored above does not stand in for the 100% one.
+    process.env.ORCACOMPASS_HOME = mkdtempSync(join(tmpdir(), 'oc-cli-'));
+    writeFileSync(configPath(), JSON.stringify({ allowAgents: ['claude'] }));
+    const full = tierLine(await statusText(usedAt(100)), 'daily')!;
+    expect(full).toMatch(/^ {2}daily {5}nothing is routed automatically; your decision: wait 2d/);
+    expect(full).not.toMatch(/risk|threshold/);
   });
 });

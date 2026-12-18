@@ -112,10 +112,9 @@ again starts from your current settings. Ctrl+C saves nothing.
    `denyAgents`, through the same edits as `orcacompass agents`.
 2. **Favorites (optional).** For each tier the current pick and its
    alternatives are shown with their usage, counting reserved workers and one
-   more. Choose one as the favorite, or 0 for none. A favorite is used while
-   that usage stays below the limit (default 90%) on every quota it draws on;
-   at or above it, routing goes on without the favorite, with a warning. The
-   wizard asks for that limit when you set at least one favorite. Written as `pins` and `preferRiskLimit`.
+   more. Choose one as the favorite, or 0 for none. A favorite is used unless
+   a quota it draws on is at 100% reported usage; then routing goes on without
+   the favorite, with a warning. Written as `pins`.
 3. **Bans (optional).** The model families found (and their models) are listed;
    name families or model ids never to use. Written as `banModels`. An agent id that is not also a discovered model family
    is refused here: to stop using a whole agent, leave it out in question 1.

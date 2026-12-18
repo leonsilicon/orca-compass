@@ -32,15 +32,13 @@ terminal; it asks the same questions.
 3. **Favorites (optional).** For each tier in `tiers`, show `pick`,
    `preferred`, and `options` (agent, model, `usagePercent`, `blocked`), and
    ask whether to set a favorite. `usagePercent` is the route's usage with the
-   workers already reserved and one more. A favorite is used while that stays
-   below `config.preferRiskLimit` percent (default `defaultPreferRiskLimit`,
-   90; capped at 100%, so a favorite is never routed automatically onto a
-   fully reserved or exhausted quota) on every quota it draws on;
-   otherwise routing goes on without it and the route output says why. Apply with
+   workers already reserved and one more; it only informs the choice. A
+   favorite is used for its tier unless a quota it draws on reports 100% usage
+   (`blocked`); then routing goes on without it and the route output says why.
+   Apply with
    `orcacompass prefer <tier> <agent> <model>` (the option's `model`; naming
    an effort-variant id honors that variant's encoded effort),
-   `orcacompass prefer clear <tier>`, and, if the user wants another limit,
-   `orcacompass prefer --risk-limit <percent>`.
+   and `orcacompass prefer clear <tier>`.
 4. **Bans (optional).** Show `families` (name and a few of their models) and
    the current `config.banModels`. Ask whether any models or families should
    never be used. Apply with `orcacompass ban <model-or-family>...` and
@@ -48,7 +46,7 @@ terminal; it asks the same questions.
 5. **Finish and summarize.** Run `orcacompass setup --complete --json`, even
    when every answer kept the defaults. This creates the config if absent,
    marking setup complete so it is not offered again. Tell the user, in
-   plain words, which agents are used, the favorites and limit, and the bans,
+   plain words, which agents are used, the favorites, and the bans,
    then one example route per tier (`orcacompass route --tier <tier> --skill 0.3.1`; if
    `--skill` is refused, the retry under "Route, then launch" applies; mention
    any warning), and the config file path (`configPath`).
@@ -89,9 +87,9 @@ Use the commands above to write the config; never edit the file yourself.
   forgets every refusal; use it when the user asks for that, for example
   after upgrading a plan or signing in to another account.
 - A route's `warnings` may say a preference was skipped, for example
-  `preferred codex gpt-6.1-terra skipped: weekly would be 90.5% used with this
-  worker (limit 90%); resets in 2d`. Tell the user that line: their preference
-  is at its limit on that quota, so another route was chosen.
+  `preferred codex gpt-6.1-terra skipped: quota exhausted (weekly 100% used,
+  resets in 2d)`. Tell the user that line: a quota their preference draws on
+  is at 100% reported usage, so another route was chosen.
 - An agent the user has not enabled in Orca is never routed (`not enabled in
   Orca`). Do not work around it; tell the user to enable it in Orca's settings
   if they want it. If `agents` reports the Orca setting as `unknown`, say so:
@@ -245,12 +243,12 @@ Ask the user before relaxing or removing their explicit effort requirement.
    window that has elapsed minus its `reported` and `reserved` usage (`score`;
    positive is capacity that would go unused at the reset, negative is usage
    ahead of the clock). The bucket with the highest score comes first; in it
-   the most economical eligible route below the risk threshold is taken. The
-   score only orders routes: a negative score is not a warning and blocks
-   nothing. The thresholds read the `prospective` usage: below 85% is
-   available, 85% to below 90% is caution (used only when
-   nothing is available, with a warning), 90% and above is never routed
-   automatically. A quota is exhausted only at 100% reported usage.
+   the most economical eligible route is taken. Reservations count toward the
+   score, so they rank routes, but they never hold one back. A route is held
+   back only when a quota it draws on reports 100% usage (`exhausted`); then
+   the next route in the bucket, then the next bucket, is tried. However close
+   to 100% the `reported` or `prospective` usage comes, it is not a warning
+   and blocks nothing.
    Parse JSON and inspect `status`, `reasons`, `warnings`, `confidence`,
    `quota`, `downgraded`, `upgraded`, and `effort`. Exit code 0 alone does
    not mean a route exists. If the JSON has `update`, relay it after launching
@@ -381,21 +379,17 @@ Ask the user before relaxing or removing their explicit effort requirement.
   higher than the one at the step of the requested tier (`economy` for
   `light`, `standard` for `daily`, `premium` for `advanced`, `xpremium` for
   `frontier`) because no cheaper route covers the job.
-- A warning `<window> quota would be N% used with this worker (caution)`: the
-  route is in the caution range because nothing was available below it. Relay
-  the warning and keep the job small.
-- `status: "decide"`: no suitable route is below the risk threshold, and
-  nothing was picked for you. Read `options` and choose, asking the user when
-  the choice is theirs:
-  - **WAIT** (`options.wait`): for the quota to reset or for a fresh usage
-    snapshot to free reserved capacity. `until` (epoch milliseconds) is there
-    only when Orca reports a reset time; never invent a waiting time.
-  - **USE** (`options.use`): a suitable route at high usage (or a last-resort
-    agent with `lastResort: true`). Take it with its
-    `use` flag on the same route call, for example
-    `--use claude/claude-opus-5-5`. It is refused when the quota is exhausted.
-    An entry with `preferred: true` is the user's preference for the tier,
-    held back by their own `preferRiskLimit` (capped at 100%).
+- `status: "decide"`: every suitable route has a quota at 100% reported usage,
+  or only routes with lower requirements remain, and nothing was picked for
+  you. Read `options` and choose, asking the user when the choice is theirs:
+  - **WAIT** (`options.wait`): for the quota to reset. `until` (epoch
+    milliseconds) is there only when Orca reports a reset time; never invent a
+    waiting time.
+  - **USE** (`options.use`, often empty): a route offered to take as it is,
+    such as a last-resort agent (`lastResort: true`). Take it with its `use`
+    flag on the same route call, for example `--use claude/claude-opus-5-5`.
+    A route whose quota is exhausted is never offered and is refused with
+    `--use`.
   - **LOWER** (`options.lower`): routes that take the job with lower
     requirements (including last-resort routes marked `lastResort: true` when
     nothing else can take the job); `shortfall` says what each lacks. Route

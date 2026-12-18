@@ -82,27 +82,37 @@ describe('routing reserves capacity', () => {
     expect(d.reservation!.buckets.map((b) => b.bucket)).toEqual(['claude:default:weekly']);
     expect(stored()).toMatchObject([{ id: d.reservation!.id, pools: ['session', 'weekly', 'monthly'] }]);
     markRunning({ reservationId: d.reservation!.id, dispatchId: 'ctx_1' }, NOW + MIN, dir);
-    // Session reappears at 88%: the running worker counts on it, and the next daily worker would reach 91%.
+    // Session reappears at 88%: the running worker counts on it, and the next daily worker would reach 91%,
+    // which ranks the route but does not hold it back.
     const later = withUsageUpdatedAt(withPool(base, 'claude', 'session', { usedPercent: 88 }), NOW + 5 * MIN);
     const synced = syncReservations(later.usage, NOW + 5 * MIN, config, dir);
     const session = buildQuotaView(synced.usage, synced.reservations, config, NOW + 5 * MIN).buckets.find((b) => b.agent === 'claude' && b.pool === 'session');
     expect(session).toMatchObject({ reported: 88, reserved: 1.5, workers: 1 });
     const next = routeAndReserve(daily, { ...later, now: NOW + 5 * MIN }, config, dir);
-    expect(next.status).toBe('decide');
-    expect(next.options!.use[0].quota!.buckets.find((b) => b.pool === 'session')).toMatchObject({ prospective: 91, prospectiveStatus: 'high' });
+    expect(next.status).toBe('ok');
+    expect(next.quota!.buckets.find((b) => b.pool === 'session')).toMatchObject({ reserved: 1.5, prospective: 91, prospectiveStatus: 'available' });
   });
 
-  it('#26 checks the thresholds on the prospective worker, under the lock, before allocating it', () => {
-    // 80% reported: three daily workers stay below 85%, three more below 90%, the seventh would cross it.
+  it('#26 counts each prospective worker, under the lock, before allocating it', () => {
+    // 80% reported: every daily worker adds its 1.5 pp, and reservations never hold the route back.
     const env = claudeOnly(80);
     const outcomes = Array.from({ length: 8 }, () => routeAndReserve(daily, env, config, dir));
-    expect(outcomes.map((d) => d.status)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'decide', 'decide']);
-    expect(outcomes.map((d) => d.quota?.status ?? null)).toEqual(['available', 'available', 'available', 'caution', 'caution', 'caution', null, null]);
+    expect(outcomes.map((d) => d.status)).toEqual(Array(8).fill('ok'));
+    expect(outcomes.map((d) => d.quota?.status ?? null)).toEqual(Array(8).fill('available'));
     expect(outcomes[5].quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ effective: 87.5, prospective: 89 });
-    expect(weekly(env, stored())).toMatchObject({ reported: 80, reserved: 9, workers: 6, effective: 89, status: 'caution' });
-    // The effective usage alone (89%) is below the limit: it is the seventh worker's own 1.5 pp that crosses it.
-    expect(outcomes[6].options!.use[0]).toMatchObject({ agent: 'claude', model: 'claude-sonnet-5-5', use: '--use claude/claude-sonnet-5-5' });
-    expect(outcomes[6].options!.use[0].quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ prospective: 90.5, prospectiveStatus: 'high' });
+    expect(outcomes[7].quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ effective: 90.5, prospective: 92, prospectiveStatus: 'available' });
+    expect(weekly(env, stored())).toMatchObject({ reported: 80, reserved: 12, workers: 8, effective: 92, status: 'available' });
+    expect(new Set(outcomes.map((d) => d.reservation!.id)).size).toBe(8);
+  });
+
+  it('routes automatically on a quota at 99% reported whose reservations take it past 100%', () => {
+    const env = claudeOnly(99);
+    const outcomes = Array.from({ length: 3 }, () => routeAndReserve(daily, env, config, dir));
+    expect(outcomes.map((d) => d.status)).toEqual(['ok', 'ok', 'ok']);
+    expect(outcomes[2].quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ reported: 99, reserved: 3, effective: 100, prospective: 100, prospectiveStatus: 'available' });
+    expect(weekly(env, stored())).toMatchObject({ reported: 99, reserved: 4.5, workers: 3, effective: 100, status: 'available' });
+    // Only reported usage at 100% holds it back.
+    expect(routeAndReserve(daily, { ...withUsageUpdatedAt(claudeOnly(100), NOW + MIN), now: NOW + MIN }, config, dir).status).toBe('decide');
   });
 });
 
@@ -129,16 +139,14 @@ describe('concurrent processes', () => {
     writeFileSync(join(dir, LOCK_FILE), '999999\n');
     const startAt = Date.now() + 1500;
     const results = await Promise.all(Array.from({ length: 10 }, () => run<{ status: string; reservation: string | null }>(worker, input, dir, String(startAt))));
-    // Exactly as many routes as fit below the threshold: six, as in the sequential case. Without an atomic
-    // revalidation every process would have seen 80% and all ten would have been routed.
-    expect(results.filter((r) => r.status === 'ok')).toHaveLength(6);
-    expect(results.filter((r) => r.status === 'decide')).toHaveLength(4);
+    // Reservations never hold a route back, so all ten are routed, each with a reservation of its own.
+    expect(results.filter((r) => r.status === 'ok')).toHaveLength(10);
     const ids = results.map((r) => r.reservation).filter((id): id is string => id !== null);
-    expect(new Set(ids).size).toBe(6);
+    expect(new Set(ids).size).toBe(10);
     // No lost update: every reservation handed out is in the ledger, once, and the file is intact.
     const ledger = parseLedger(readFileSync(join(dir, LEDGER_FILE), 'utf8'));
     expect(ledger.reservations.map((r) => r.id).sort()).toEqual([...ids].sort());
-    expect(weekly(env, ledger.reservations)).toMatchObject({ reported: 80, reserved: 9, workers: 6, effective: 89 });
+    expect(weekly(env, ledger.reservations)).toMatchObject({ reported: 80, reserved: 15, workers: 10, effective: 95 });
     expect(existsSync(join(dir, 'reservations.lock'))).toBe(false);
   }, 60_000);
 
@@ -614,8 +622,8 @@ describe('the stored snapshot only moves forward', () => {
     syncReservations(withUsageUpdatedAt(claudeOnly(99), NOW + 5 * MIN).usage, NOW + 5 * MIN, config, dir);
     // A process that read 10% before the 99% was stored.
     const d = routeAndReserve(daily, { ...claudeOnly(10), now: NOW + 6 * MIN }, config, dir);
-    expect(d.status).toBe('decide');
-    expect(d.options!.use[0].quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ reported: 99 });
+    expect(d.status).toBe('ok');
+    expect(d.quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ reported: 99 });
     expect(readLedger(dir).snapshots.claude).toMatchObject({ updatedAt: NOW + 5 * MIN, pools: { weekly: { usedPercent: 99 } } });
   });
 
@@ -886,10 +894,11 @@ describe('final audit: stored snapshots', () => {
     expect(late.usage.claude).toMatchObject({ account: 'B', scope: 'scope-B', updatedAt: NOW + 5 * MIN });
     expect(late.usage.claude.pools.weekly.usedPercent).toBe(99);
     expect(readLedger(dir).snapshots.claude).toMatchObject({ account: 'B', updatedAt: NOW + 5 * MIN, pools: { weekly: { usedPercent: 99 } } });
-    // Routing on that stale reading decides on B's 99%, and reserves nothing on A.
+    // Routing on that stale reading goes by B's 99%, and reserves on B, nothing on A.
     const d = routeAndReserve(daily, { ...claudeOnly(2), now: NOW + 6 * MIN, usage: stale }, config, dir);
-    expect(d.status).toBe('decide');
-    expect(d.options!.use[0].quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ reported: 99 });
+    expect(d.status).toBe('ok');
+    expect(d.quota!.buckets.find((b) => b.pool === 'weekly')).toMatchObject({ reported: 99 });
+    expect(stored().map((r) => r.scope)).toEqual(['scope-B']);
     // A reading of A taken after B's snapshot is a real switch back.
     const back = syncReservations(claudeAs('A', { updatedAt: NOW + 7 * MIN, pools: poolsAt(2) }), NOW + 7 * MIN, config, dir);
     expect(back.usage.claude).toMatchObject({ account: 'A', updatedAt: NOW + 7 * MIN });

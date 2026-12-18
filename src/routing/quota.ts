@@ -11,10 +11,10 @@ import type { AgentId, AgentUsage, Config, CostTier, Effort, ReservationConfig, 
 //   elapsed    percent of the window that had passed when the snapshot was taken
 //   score      elapsed - effective
 // The score belongs to the bucket, so every route in it shares it: the buffer of the worker being routed is
-// not part of it. That buffer orders the routes inside a bucket and counts for the thresholds.
+// not part of it. That buffer orders the routes inside a bucket.
 // A positive score is capacity that would go unused at the reset; a negative one is usage ahead of the clock.
-// It is a difference, never a ratio, so it stays within -100..100 and is never a forecast. It only ranks: the
-// thresholds on reported and prospective usage decide whether a bucket may be used at all.
+// It is a difference, never a ratio, so it stays within -100..100 and is never a forecast. It only ranks: a bucket
+// is held back only when its reported usage is 100%.
 
 // --- buffer table ---------------------------------------------------------------------------
 
@@ -197,13 +197,13 @@ export const CARRIED_SETTLE_MS = 20 * 60_000;
 // --- bucket view ----------------------------------------------------------------------------
 
 /**
- * `reserved`: effective usage reaches 100% only through temporary reservations. `exhausted`: the reported
- * usage itself is 100%. `unknown` is never read as available or as exhausted.
+ * Only a 100% limit counts: `exhausted` when the reported usage itself is 100%, otherwise `available`, however
+ * close to the limit reported usage and reservations come. `unknown` is never read as available or as exhausted.
  */
-export type QuotaStatus = 'available' | 'caution' | 'high' | 'reserved' | 'exhausted' | 'unknown';
+export type QuotaStatus = 'available' | 'exhausted' | 'unknown';
 
-/** Least to most restrictive; `unknown` ranks between caution and high risk. */
-const SEVERITY: Record<QuotaStatus, number> = { available: 0, caution: 1, unknown: 2, high: 3, reserved: 4, exhausted: 5 };
+/** Least to most restrictive. */
+const SEVERITY: Record<QuotaStatus, number> = { available: 0, unknown: 1, exhausted: 2 };
 export const worseStatus = (a: QuotaStatus, b: QuotaStatus): QuotaStatus => (SEVERITY[b] > SEVERITY[a] ? b : a);
 
 export interface BucketQuota {
@@ -270,14 +270,10 @@ export function paceScore(elapsed: number | null, used: number | null): number |
   return used === null ? null : (elapsed ?? 100) - used;
 }
 
-/** The status of a bucket at `total` = reported + reserved (+ a prospective worker's buffer). */
-export function classify(reported: number | null, total: number | null, thresholds: Config['riskThresholds']): QuotaStatus {
-  if (reported === null || total === null) return 'unknown';
-  if (reported >= 100) return 'exhausted';
-  if (total >= 100) return 'reserved';
-  if (total >= thresholds.highPercent) return 'high';
-  if (total >= thresholds.cautionPercent) return 'caution';
-  return 'available';
+/** The status of a bucket: only reported usage at 100% holds it back; reservations only rank it. */
+export function classify(reported: number | null): QuotaStatus {
+  if (reported === null) return 'unknown';
+  return reported >= 100 ? 'exhausted' : 'available';
 }
 
 /**
@@ -345,7 +341,7 @@ export function bucketQuota(usage: AgentUsage, pool: UsagePool, reservations: re
     id: bucketId(usage.agent, scope, pool.name), agent: usage.agent, scope, pool: pool.name, kind: pool.kind, windowMinutes: pool.windowMinutes,
     reported, reserved, workers: mine.length, effective, remaining: effective === null ? null : 100 - effective,
     elapsed, score: paceScore(elapsed, effective),
-    status: classify(reported, effective, config.riskThresholds), resetsAt, snapshotAt, stale: snapshotAt === null || age > staleMs,
+    status: classify(reported), resetsAt, snapshotAt, stale: snapshotAt === null || age > staleMs,
     ...(note ? { note } : {}),
   };
 }
@@ -385,7 +381,7 @@ export interface CandidateBucket extends BucketQuota {
   buffer: number;
   /** clamp(reported + reserved + buffer, 0, 100); null when reported is unknown. */
   prospective: number | null;
-  /** The status at the prospective usage: what routing checks against the thresholds. */
+  /** The status at the prospective usage: exhausted only when reported usage is 100%. */
   prospectiveStatus: QuotaStatus;
 }
 
@@ -430,7 +426,7 @@ export function candidateQuota(
       seen.add(b.id);
       const buffer = bufferFor(config.reservations, { agent: usage.agent, plan: usage.plan, pool: pool.name, ...worker });
       const prospective = b.reported === null ? null : clampPercent(b.reported + b.reserved + buffer);
-      buckets.push({ ...b, buffer, prospective, prospectiveStatus: classify(b.reported, prospective, config.riskThresholds) });
+      buckets.push({ ...b, buffer, prospective, prospectiveStatus: classify(b.reported) });
     }
   }
   if (buckets.length === 0) return unknown('usage unknown (no matching usage pool)');
@@ -638,5 +634,5 @@ export function candidateBucketText(b: CandidateBucket): string {
 const workersText = (n: number): string => `${n} worker${n === 1 ? '' : 's'}`;
 
 export function statusText(s: QuotaStatus): string {
-  return { available: 'available', caution: 'caution', high: 'high risk', reserved: 'fully reserved', exhausted: 'exhausted', unknown: 'unknown' }[s];
+  return { available: 'available', exhausted: 'exhausted', unknown: 'unknown' }[s];
 }

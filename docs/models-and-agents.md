@@ -34,8 +34,7 @@ its routes are low confidence and say how they are paid for (`runs on this
 machine (ollama)`, `free model through openrouter`, `pay per use through
 openrouter`). Because it costs money or local resources, it is in
 `lastResortAgents` by default: routing first tries every other agent and uses
-OpenCode only when no other agent can take the job (offering it as a `use`
-option when another agent can still run at elevated risk, or handing back a
+OpenCode only when no other agent can take the job (handing back a
 `decide` when only OpenCode is left and cannot run automatically), with a
 warning. `--agent
 opencode`, a preference for the tier (`orcacompass prefer daily opencode
@@ -98,7 +97,7 @@ Each model has two separate profiles:
 
 The job's needs and effort select the eligible models, from every cost tier.
 Their routes are [ranked](tiers-and-routing.md#ranking-covering-routes) by
-[quota](tiers-and-routing.md#quota-reservations-and-risk): the bucket with the
+[quota](tiers-and-routing.md#quota-reservations): the bucket with the
 highest pace score comes first, and in it the most economical route.
 `orcacompass ranking` shows the evidence and `orcacompass tiers`
 shows the cost tiers. Cursor `auto` has no profile and is only offered as an option.
@@ -135,13 +134,12 @@ Orca **v1.4.280** to v1.4.286 have no Antigravity usage meter (`stablyai/orca#50
 
 `orcacompass prefer <tier> <agent> [model]` stores a favorite route per tier
 in `pins`. It must pass every exclusion (your agent choice, request flags,
-Orca's switches, availability, bans), and its quota must not be exhausted. A
-favorite at its usage limit is skipped, and routing says so. See
-[Preferences (pins)](tiers-and-routing.md#preferences-pins) for the
-`preferRiskLimit` rules.
+Orca's switches, availability, bans), and its quota must not be exhausted: a
+favorite with a quota at 100% reported usage is skipped, and routing says so.
+See [Preferences (pins)](tiers-and-routing.md#preferences-pins).
 
 For example, a switch can appear as `preferred codex
-gpt-6.1-terra skipped: weekly would be 90.5% used with this worker (limit 90%); resets in 2d`.
+gpt-6.1-terra skipped: quota exhausted (weekly 100% used, resets in 2d)`.
 
 `orcacompass ban <model-or-family>` stores entries in `banModels`. An entry
 matches a model's base ID, so `claude-opus-5-5` also covers Cursor's

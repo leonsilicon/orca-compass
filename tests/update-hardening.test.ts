@@ -347,10 +347,10 @@ describe('U3: a notice is used up only by a route that launches', () => {
     expect(await main(['route', '--tier', 'daily', '--json', ...args], { out: s => out.push(s), err: () => {} }, routeDeps(run))).toBe(0);
     return JSON.parse(out.join('\n'));
   };
-  // Claude's week is nearly used up: a route kept to Claude is handed back as the Orchestrator's decision.
+  // Claude's week is used up: a route kept to Claude is handed back as the Orchestrator's decision.
   const decide = () => {
     const tight = JSON.parse(orcaFixture);
-    tight.result.rateLimits.claude.weekly.usedPercent = 93;
+    tight.result.rateLimits.claude.weekly.usedPercent = 100;
     return route(['--agent', 'claude'], fakeRunner(() => ({ code: 0, stdout: JSON.stringify(tight), stderr: '' })));
   };
   const none = () => route(['--agent', 'Cusor']);

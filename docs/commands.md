@@ -22,7 +22,7 @@ Code: `src/cli.ts`.
 | `tiers` | Shows every model's tiers and the numbers behind them | [`tiers`](#tiers) |
 | `ranking` | Lists profiles of discovered models | [`ranking`](#ranking) |
 | `agents` | Shows which agents are used or skipped; changes the selection | [`agents`](#agents) |
-| `prefer` | Lists or sets a favorite route per tier and its risk limit | [`prefer`](#prefer) |
+| `prefer` | Lists or sets a favorite route per tier | [`prefer`](#prefer) |
 | `ban` / `unban` | Lists, adds or removes model and family bans | [`ban` / `unban`](#ban-unban) |
 | `refresh` | Downloads fresh model metadata, rebuilds the placement table | [`refresh`](#refresh) |
 | `update` | Fetches the latest release and runs its installer; `--check` only looks | [`update`](#update) |
@@ -50,7 +50,6 @@ orcacompass agents reset [--json]
 orcacompass prefer [--json]
 orcacompass prefer <tier> <agent> [model] [--json]
 orcacompass prefer clear <tier>|--all [--json]
-orcacompass prefer --risk-limit <percent> [--json]
 orcacompass ban [<model-or-family>...] [--json]
 orcacompass unban <model-or-family>... [--json]
 orcacompass refresh [--json]
@@ -84,11 +83,11 @@ stale; see [Tiers and routing](tiers-and-routing.md#when-placement-runs).
 | `status`, `ranking`, `tiers` | Table caches when stale |
 | `agents` (list) | Table caches when stale |
 | `agents disable`, `enable`, `only`, `reset` | `allowAgents`, `denyAgents` in the config |
-| `prefer` (list), `prefer clear`, `prefer --risk-limit` | `pins`, `preferRiskLimit` in the config (list writes nothing) |
+| `prefer` (list), `prefer clear` | `pins` in the config (list writes nothing) |
 | `prefer <tier> <agent> [model]` | `pins`; table caches when stale |
 | `ban`, `unban` | `banModels` in the config when adding or removing entries; table caches when stale, including when only listing bans |
 | `refresh` | Evidence and placement caches, always rebuilt |
-| `setup` | The agent, favorite, ban and risk-limit keys above |
+| `setup` | The agent, favorite and ban keys above |
 | `setup --json` | Table caches when stale |
 | `setup --complete` | An empty config if absent; table caches when stale |
 | `setup --skip` | An empty config if absent; table caches when stale |
@@ -190,8 +189,7 @@ First-time setup of agents, favorites and bans. See
 | --- | --- |
 | `configPath`, `configExists` | Where the config lives and whether it exists |
 | `orcaAgents` | Orca's agent switches as read, or why they are unknown |
-| `config` | Current `allowAgents`, `denyAgents`, `pins`, `preferRiskLimit`, `banModels` |
-| `defaultPreferRiskLimit` | 90 |
+| `config` | Current `allowAgents`, `denyAgents`, `pins`, `banModels` |
 | `agents` | `agent`, `installed`, `enabledInOrca`, `orcaUsage`, `models` (count), `chosen`, `preselected` (in the default answer to question 1), `verdict` |
 | `tiers` | Per tier: `pick`, `preferred`, `options` (agent, `model` to prefer, `blocked`, `usagePercent`: the route's highest prospective usage, or `null` when unknown, `reason`, and on the pick `note` when its task coverage could not be verified), `warnings`. A tier's explicitly preferred route stays visible here even when `upgraded: true` (automatic structural upgrades stay on their own tier) |
 | `families` | Each discovered family with its models and whether it is banned |
@@ -226,7 +224,7 @@ orcacompass route --need coding=high,agentic=mid,reasoning=low --demand high --a
 | `--effort <e>` | Exact effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`extra-high` is accepted for `xhigh`). Never snapped; routes that cannot apply it are left out |
 | `--agent <id>` | Repeatable. Only these agents. Lifts a last-resort agent's status |
 | `--exclude-agent <id>` | Repeatable. Not these agents |
-| `--use <agent>/<model>` | The Orchestrator's explicit choice after a `decide`: that route is taken despite the risk thresholds and a capability or effort shortfall (naming an effort-variant id such as `cursor/claude-sonnet-5-5-high` launches and reserves that variant's encoded effort). Refused when a quota it draws on is exhausted. A model you banned or an agent refused at launch is not taken either: the result is `none`, and for a refusal `reasons` names the [`rejected --clear`](#rejected) command that unblocks it |
+| `--use <agent>/<model>` | The Orchestrator's explicit choice after a `decide`: that route is taken despite a capability or effort shortfall (naming an effort-variant id such as `cursor/claude-sonnet-5-5-high` launches and reserves that variant's encoded effort). Refused when a quota it draws on is exhausted. A model you banned or an agent refused at launch is not taken either: the result is `none`, and for a refusal `reasons` names the [`rejected --clear`](#rejected) command that unblocks it |
 | `--dry-run` | Decide without reserving quota |
 | `--no-downgrade` | Accepted and ignored, with a warning: requirements are never lowered automatically |
 | `--json` | Machine-readable output |
@@ -246,7 +244,7 @@ daily → codex · gpt-6.1-terra · medium (high confidence)
   cost: standard ($2.00/M blended, maker price)
   coding 77.5 measured, agentic 70 measured, reasoning 78 measured
   effort: medium from tier default, passed as --effort
-  selection: quota bucket codex weekly has pace score +7.07 (28.57% of the window elapsed - 21.5% effective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it below the 85% caution threshold
+  selection: quota bucket codex weekly has pace score +7.07 (28.57% of the window elapsed - 21.5% effective usage; bucket 1 of 2 with an eligible route); most economical eligible route in it available (only a quota at 100% reported usage holds a route back)
   next best: codex gpt-6.1-sol (weekly 23% prospective, available, weekly pace score +7.07, $4.00/M blended)
   skipped: grok (not enabled in Orca), opencode (last resort: used only when no other agent can take the job)
   reserved rsv_3f9a1c2b7d10: weekly +1.5 pp; after worker-start run: orcacompass verify --dispatch <id> --reservation rsv_3f9a1c2b7d10
@@ -257,16 +255,15 @@ The first line always starts with the requested tier, whatever the pick
 costs: an `advanced` request served by a $4 model prints `advanced → …`. The
 pick's cost tier is on the `cost:` line.
 
-When no eligible route is below the risk threshold, nothing is picked and the
-decision comes back:
+When every eligible route has a quota at 100% reported usage, nothing is
+picked and the decision comes back:
 
 ```text
-daily → your decision: WAIT (14h), USE or LOWER
-  no eligible route is below the 90% risk threshold: claude claude-sonnet-5-5 (weekly 94.5% prospective, high risk)
+daily → your decision: WAIT (14h) or LOWER
+  every eligible route has a quota at 100% reported usage: claude claude-sonnet-5-5 (weekly 100% prospective, exhausted)
   needs coding=low agentic=low reasoning=low from tier daily; eligible routes: 1 across all cost tiers
   WAIT: until 2026-10-29T14:00:00.000Z (14h); the earliest quota reset is in 14h
-  USE: claude claude-sonnet-5-5 with --use claude/claude-sonnet-5-5 (weekly 94.5% prospective, high risk)
-  LOWER: claude claude-haiku-5-5 takes the job with lower requirements: below need on agentic (53.5 < 60) (weekly 93.5% prospective, high risk)
+  LOWER: cursor claude-haiku-5-5 takes the job with lower requirements: below need on agentic (53.5 < 60) (Cursor Other Models 41.5% prospective, available)
   to LOWER, route again with lower --need or --demand; to take one route as it is, add its --use flag
 ```
 
@@ -291,9 +288,9 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 | `quota` | The route's quota: `status` (the most restrictive prospective status), `binding` (the bucket with the lowest [pace score](tiers-and-routing.md#pace-score)), `score` (that score, before this worker: what the route is ranked by), `remaining`, `prospective`, and `buckets`: for every bucket the route draws on `id`, `pool`, `reported`, `reserved`, `workers`, `effective`, `remaining`, `elapsed` (percent of the window elapsed at the snapshot, or `null` without a reset time or a window length), `score`, `buffer`, `prospective`, `prospectiveStatus`, `resetsAt` (or `null`), `snapshotAt`, `stale`. `null` for a route without a usage window |
 | `reservation` | With `ok`: `{ id, state: "pending", buckets: [{ bucket, percentPoints }], expiresAt }`. Absent with `--dry-run` and for a route without a usage window |
 | `buckets` | Every quota bucket of the agents considered, highest pace score first, with the same reported, reserved, effective, `elapsed` and `score` fields |
-| `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier` (the model's cost tier, or `null`), `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A preference held back only by `preferRiskLimit` that automatic routing never offers (unranked, older release, or effort variant) comes first under `use` with `preferred: true`, plus `coverageNote` when its coverage is unknown |
-| `reasons` | One line per fact behind the choice; the first names the route and, for each bucket it draws on, reported usage, what is reserved, this worker's buffer and the prospective result; the needs line includes `eligible routes: 3 across all cost tiers`, a route adds `cost: standard ($4.00/M blended, maker price)`, and an automatic pick adds a `selection:` line with its bucket's rank and the threshold it passed; a `decide` adds `WAIT:`, `USE:` (including any appended last-resort option) and `LOWER:` lines |
-| `warnings` | Downgrade, upgrade, skipped preference (with `(limit 100%: preferRiskLimit <N>% never takes a fully reserved quota)` when `preferRiskLimit > 100` hits a fully reserved quota), last-resort use or handoff (`<agent> is a last-resort agent (lastResortAgents), offered as nothing else can take the job`), and on the picked route: a bucket in the caution range or above (`weekly quota would be 87.5% used with this worker (caution); resets in 14h`) or unknown usage (`usage of codex is unknown: …; routed without a quota check`) |
+| `options` | With `decide`: `wait` (`{ until?, reason }` or `null`; `until` only when a reset time is reported), `use` and `lower` (routes with `agent`, `model`, `effort`, `tier` (the model's cost tier, or `null`), `quota`, `reason`, the `use` flag that takes them, optional `lastResort: true` for last-resort agents, and for `lower` the `shortfall`). A route whose quota is exhausted is never offered under `use` |
+| `reasons` | One line per fact behind the choice; the first names the route and, for each bucket it draws on, reported usage, what is reserved, this worker's buffer and the prospective result; the needs line includes `eligible routes: 3 across all cost tiers`, a route adds `cost: standard ($4.00/M blended, maker price)`, and an automatic pick adds a `selection:` line with its bucket's rank and pace score; a `decide` adds `WAIT:`, `USE:` (including any appended last-resort option) and `LOWER:` lines |
+| `warnings` | Downgrade, upgrade, skipped preference (`preferred <agent> <model> skipped: quota exhausted (…)`), last-resort use or handoff (`<agent> is a last-resort agent (lastResortAgents), offered as nothing else can take the job`), and on the picked route unknown usage (`usage of codex is unknown: …; routed without a quota check`) |
 | `alternatives` | Up to five other eligible routes in rank order, from all cost tiers: `agent`, `model`, `effort`, `tier` (the model's cost tier), `quota`, `confidence`, `blocked` (a quota is exhausted), `reason` |
 | `skipped` | `{ agent, model?, reason }` for excluded agents (including an unknown `--agent`), banned and refused models, unranked models, models below the requested needs and models that cannot apply the effort, in every tier. Superseded releases and no-ZDR exclusions are omitted. Preference exclusions appear in `warnings` |
 | `needs`, `needsSource` | The three requested levels and whether they came from `need` or `tier` |
@@ -306,7 +303,7 @@ fields (`evidenceSource`, `catalogSource`, `scoreSource`) and `placementsBuiltAt
 
 Reported usage is never adjusted: what is reserved for workers is a separate
 number next to it, and the effective and prospective usage are derived from
-both. See [Quota buckets, reservations and risk](tiers-and-routing.md#quota-reservations-and-risk).
+both. See [Quota buckets and reservations](tiers-and-routing.md#quota-reservations).
 
 A route is never printed without its reservation. When the reservation ledger
 (`reservations.json` in the cache folder) cannot be locked, read or written,
@@ -477,8 +474,7 @@ Text output contains:
   pick with no benchmark data on a needed axis gets a `note:` line with the
   informational reason. On `decide`, the decision line names each kind of
   `USE` option, for example `nothing is routed automatically; your decision:
-  …, use 1 route (held only by preferRiskLimit)` or `(last resort)`, reserving
-  `nothing below the risk threshold` for routes above the risk threshold.
+  …, use 1 route (last resort)`.
 - Banned and refused models.
 - Unclassified models, under `unclassified (not routed automatically)`: the
   first 15 per agent (the JSON has all of them), preferred ones first and
@@ -493,7 +489,6 @@ Text output contains:
 | Field | Meaning |
 | --- | --- |
 | `now` | Epoch ms of the call |
-| `riskThresholds` | The configured `cautionPercent` and `highPercent` |
 | `reservations` | Every reservation record: `id`, `state`, `live` (whether it counts), `agent`, `model`, `tier` (the buffer row: `minimal` or a cost tier), `effort`, `pools` (every window the model is declared to draw on), `settled` (windows a fresh reading already covers), `inferred` (`true` when closed or abandoned only by timeout), `plan`, `dispatchId`, timestamps, and `buckets` with the `percentPoints` held on each: when a readable snapshot of the record's quota identity exists, `buckets` lists the actual reported windows the record draws on (every window of a declared Antigravity group including dynamic lengths such as 1-day, with no unreported `session`/`weekly` alongside quota groups and no Claude `monthly` on accounts without one); otherwise it falls back to declared `pools` with the buffer of the reserved plan. `percentPoints` is `0` when the record is not live or the window is settled (`settled: true`) |
 | `ledgerError` | Present when the reservation ledger could not be written |
 | `ledgerRecovered` | Present when the ledger file was unreadable: it was kept as `reservations.json.corrupt` and rebuilt, and this says what was reconstructed |
@@ -613,7 +608,8 @@ prints `wrote <config path>`, `chosen` and `not chosen`; `--json` returns
 
 ## `prefer`
 
-Sets a favorite route per tier, and the usage limit below which it is used.
+Sets a favorite route per tier. A favorite is used unless a quota it draws on
+is at 100% reported usage.
 
 ```sh
 orcacompass prefer                             # list preferences per tier
@@ -621,19 +617,13 @@ orcacompass prefer daily codex                 # Codex's best Daily model
 orcacompass prefer advanced claude claude-opus-5-5
 orcacompass prefer clear daily
 orcacompass prefer clear --all
-orcacompass prefer --risk-limit 95             # keep a favorite in use up to 95% prospective usage
-orcacompass prefer --risk-limit 90             # back to the default (removes the key)
 ```
 
 A model must be one the agent lists. Naming an effort-variant id (such as
 `orcacompass prefer daily cursor claude-sonnet-5-5-high`) launches and
 reserves that variant's encoded effort. When the agent is not installed or
 lists no models right now, the preference is saved with a warning.
-`--risk-limit` accepts `95` or `95%`, must be a non-negative number, and
-cannot be combined with other arguments. Values above `100` are accepted for
-compatibility, but automatic preference allocation is capped at `100%` and
-never takes a fully reserved quota; values above `riskThresholds.highPercent`
-warn when the config loads. `--json` returns `{ configPath, preferRiskLimit, pins }`.
+`--json` returns `{ configPath, pins }`.
 Rules for when a preference wins:
 [Tiers and routing](tiers-and-routing.md#preferences-pins).
 
